@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Stow</string>
+    <string name="widget_asset_overview_label">资产总览</string>
+    <string name="widget_asset_overview_desc">桌面查看累计投入与日均成本</string>
+    <string name="widget_checkin_label">按次快捷打卡</string>
+    <string name="widget_checkin_desc">桌面一键 +1 记录使用并重算次均价</string>
+</resources>

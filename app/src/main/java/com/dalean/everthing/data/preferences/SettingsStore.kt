@@ -1,0 +1,74 @@
+package com.dalean.everthing.data.preferences
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.dalean.everthing.data.model.ThemeMode
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "everthing_settings")
+
+data class UserSettings(
+    val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val defaultCooldownDays: Int = 7,
+    val remindersEnabled: Boolean = true,
+)
+
+class SettingsStore(private val context: Context) {
+
+    private object Keys {
+        val THEME_MODE = stringPreferencesKey("theme_mode")
+        val DEFAULT_COOLDOWN_DAYS = intPreferencesKey("default_cooldown_days")
+        val SEEDED_CATEGORY_VERSION = intPreferencesKey("seeded_category_version")
+        val REMINDERS_ENABLED = booleanPreferencesKey("reminders_enabled")
+    }
+
+    val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
+        val themeName = prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name
+        val themeMode = runCatching { ThemeMode.valueOf(themeName) }.getOrDefault(ThemeMode.SYSTEM)
+        UserSettings(
+            themeMode = themeMode,
+            defaultCooldownDays = (prefs[Keys.DEFAULT_COOLDOWN_DAYS] ?: 7).coerceAtLeast(1),
+            remindersEnabled = prefs[Keys.REMINDERS_ENABLED] ?: true,
+        )
+    }
+
+    suspend fun setThemeMode(mode: ThemeMode) {
+        context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+    }
+
+    suspend fun setDefaultCooldownDays(days: Int) {
+        context.dataStore.edit { it[Keys.DEFAULT_COOLDOWN_DAYS] = days.coerceIn(1, 365) }
+    }
+
+    suspend fun setRemindersEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.REMINDERS_ENABLED] = enabled }
+    }
+
+    suspend fun restoreSettings(
+        themeMode: ThemeMode,
+        defaultCooldownDays: Int,
+        remindersEnabled: Boolean,
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = themeMode.name
+            prefs[Keys.DEFAULT_COOLDOWN_DAYS] = defaultCooldownDays.coerceIn(1, 365)
+            prefs[Keys.REMINDERS_ENABLED] = remindersEnabled
+        }
+    }
+
+    suspend fun getSeededCategoryVersion(): Int {
+        return context.dataStore.data.first()[Keys.SEEDED_CATEGORY_VERSION] ?: 0
+    }
+
+    suspend fun setSeededCategoryVersion(version: Int) {
+        context.dataStore.edit { it[Keys.SEEDED_CATEGORY_VERSION] = version }
+    }
+}

@@ -1,0 +1,309 @@
+package com.dalean.everthing.data.db
+
+import androidx.room.Dao
+import androidx.room.Delete
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Transaction
+import androidx.room.Update
+import com.dalean.everthing.data.model.CalcMode
+import com.dalean.everthing.data.model.CategoryEntity
+import com.dalean.everthing.data.model.ItemEntity
+import com.dalean.everthing.data.model.ItemStatus
+import com.dalean.everthing.data.model.MaintenanceRecordEntity
+import com.dalean.everthing.data.model.UsageLogEntity
+import com.dalean.everthing.data.model.WishlistItemEntity
+import com.dalean.everthing.data.model.WishlistStatus
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface EverthingDao {
+
+    // ---- Categories ----
+    @Query("SELECT * FROM categories ORDER BY sortOrder ASC, id ASC")
+    fun observeCategories(): Flow<List<CategoryEntity>>
+
+    @Query("SELECT * FROM categories ORDER BY sortOrder ASC, id ASC")
+    suspend fun getAllCategories(): List<CategoryEntity>
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertCategory(category: CategoryEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCategories(categories: List<CategoryEntity>)
+
+    @Update
+    suspend fun updateCategory(category: CategoryEntity)
+
+    @Delete
+    suspend fun deleteCategory(category: CategoryEntity)
+
+    @Transaction
+    suspend fun updateCategoryOrders(categories: List<CategoryEntity>) {
+        categories.forEach { updateCategory(it) }
+    }
+
+    @Transaction
+    suspend fun migrateAndDeleteCategory(
+        fromCategory: CategoryEntity,
+        toCategoryId: Long,
+    ) {
+        reassignItemsCategory(fromCategory.id, toCategoryId)
+        reassignWishlistCategory(fromCategory.id, toCategoryId)
+        deleteCategory(fromCategory)
+    }
+
+    @Query("SELECT COUNT(*) FROM items WHERE categoryId = :categoryId")
+    suspend fun countItemsInCategory(categoryId: Long): Int
+
+    @Query("SELECT COUNT(*) FROM wishlist_items WHERE categoryId = :categoryId")
+    suspend fun countWishlistInCategory(categoryId: Long): Int
+
+    @Query("UPDATE items SET categoryId = :toCategoryId WHERE categoryId = :fromCategoryId")
+    suspend fun reassignItemsCategory(fromCategoryId: Long, toCategoryId: Long)
+
+    @Query("UPDATE wishlist_items SET categoryId = :toCategoryId WHERE categoryId = :fromCategoryId")
+    suspend fun reassignWishlistCategory(fromCategoryId: Long, toCategoryId: Long)
+
+    @Transaction
+    suspend fun migrateToStandardCategories(
+        standardCategories: List<CategoryEntity>,
+        mergeMap: Map<String, String>,
+    ) {
+        val existingByName = getAllCategories().associateBy { it.name }.toMutableMap()
+
+        // 1. Ensure all standard categories exist and have clean sortOrder
+        standardCategories.forEach { std ->
+            val found = existingByName[std.name]
+            if (found == null) {
+                val newId = insertCategory(std)
+                existingByName[std.name] = std.copy(id = newId)
+            } else if (found.sortOrder != std.sortOrder) {
+                val updated = found.copy(sortOrder = std.sortOrder)
+                updateCategory(updated)
+                existingByName[std.name] = updated
+            }
+        }
+
+        // 2. Reassign items/wishlist from legacy duplicate categories and delete legacy ones
+        mergeMap.forEach { (legacyName, targetName) ->
+            val legacy = existingByName[legacyName] ?: return@forEach
+            val target = existingByName[targetName] ?: return@forEach
+            if (legacy.id != target.id) {
+                reassignItemsCategory(legacy.id, target.id)
+                reassignWishlistCategory(legacy.id, target.id)
+                deleteCategory(legacy)
+                existingByName.remove(legacyName)
+            }
+        }
+    }
+
+    // ---- Items ----
+    @Query("SELECT * FROM items ORDER BY purchaseDate DESC, id DESC")
+    fun observeItems(): Flow<List<ItemEntity>>
+
+    @Query("SELECT * FROM items")
+    suspend fun getAllItems(): List<ItemEntity>
+
+    @Query("SELECT * FROM items WHERE id = :id LIMIT 1")
+    suspend fun getItemById(id: Long): ItemEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertItem(item: ItemEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertItems(items: List<ItemEntity>)
+
+    @Update
+    suspend fun updateItem(item: ItemEntity)
+
+    @Delete
+    suspend fun deleteItem(item: ItemEntity)
+
+    @Query("DELETE FROM items WHERE id = :id")
+    suspend fun deleteItemById(id: Long)
+
+    @Query("UPDATE items SET replacedItemId = :newPredecessorId WHERE replacedItemId = :oldPredecessorId")
+    suspend fun relinkReplacedItems(oldPredecessorId: Long, newPredecessorId: Long?)
+
+    @Transaction
+    suspend fun saveItemWithPredecessorUpdate(
+        item: ItemEntity,
+        markReplacedStatus: ItemStatus?,
+        replacedResaleCents: Long,
+    ): Long {
+        val id = if (item.id == 0L) {
+            insertItem(item)
+        } else {
+            updateItem(item)
+            item.id
+        }
+        val replacedId = item.replacedItemId
+        if (replacedId != null && markReplacedStatus != null && markReplacedStatus != ItemStatus.ACTIVE) {
+            val prev = getItemById(replacedId)
+            if (prev != null) {
+                val updatedPrev = when (markReplacedStatus) {
+                    ItemStatus.SOLD -> prev.copy(
+                        status = ItemStatus.SOLD.name,
+                        resalePrice = replacedResaleCents,
+                        endDate = item.purchaseDate,
+                    )
+                    ItemStatus.RETIRED -> prev.copy(
+                        status = ItemStatus.RETIRED.name,
+                        resalePrice = 0L,
+                        endDate = item.purchaseDate,
+                    )
+                    ItemStatus.ACTIVE -> prev
+                }
+                updateItem(updatedPrev)
+            }
+        }
+        return id
+    }
+
+    @Transaction
+    suspend fun deleteItemRelinkingLineage(item: ItemEntity) {
+        relinkReplacedItems(item.id, item.replacedItemId)
+        deleteItem(item)
+    }
+
+    @Query("SELECT (SELECT COUNT(*) FROM items WHERE imagePath = :imagePath) + (SELECT COUNT(*) FROM wishlist_items WHERE imagePath = :imagePath)")
+    suspend fun countImageReferences(imagePath: String): Int
+
+    @Query("SELECT imagePath FROM items WHERE imagePath IS NOT NULL UNION SELECT imagePath FROM wishlist_items WHERE imagePath IS NOT NULL")
+    suspend fun getAllReferencedImagePaths(): List<String>
+
+    // ---- Maintenance Records ----
+    @Query("SELECT * FROM maintenance_records ORDER BY occurDate DESC, id DESC")
+    fun observeAllMaintenanceRecords(): Flow<List<MaintenanceRecordEntity>>
+
+    @Query("SELECT * FROM maintenance_records")
+    suspend fun getAllMaintenanceRecords(): List<MaintenanceRecordEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMaintenanceRecord(record: MaintenanceRecordEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertMaintenanceRecords(records: List<MaintenanceRecordEntity>)
+
+    @Update
+    suspend fun updateMaintenanceRecord(record: MaintenanceRecordEntity)
+
+    @Delete
+    suspend fun deleteMaintenanceRecord(record: MaintenanceRecordEntity)
+
+    // ---- Usage Logs ----
+    @Query("SELECT * FROM usage_logs ORDER BY usedDate DESC, createdAt DESC")
+    fun observeAllUsageLogs(): Flow<List<UsageLogEntity>>
+
+    @Query("SELECT * FROM usage_logs")
+    suspend fun getAllUsageLogs(): List<UsageLogEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertUsageLog(log: UsageLogEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertUsageLogs(logs: List<UsageLogEntity>)
+
+    @Delete
+    suspend fun deleteUsageLog(log: UsageLogEntity)
+
+    @Query("DELETE FROM usage_logs WHERE id = :logId")
+    suspend fun deleteUsageLogById(logId: Long)
+
+    // ---- Wishlist ----
+    @Query("SELECT * FROM wishlist_items ORDER BY createdDate DESC, id DESC")
+    fun observeWishlistItems(): Flow<List<WishlistItemEntity>>
+
+    @Query("SELECT * FROM wishlist_items")
+    suspend fun getAllWishlistItems(): List<WishlistItemEntity>
+
+    @Query("SELECT * FROM wishlist_items WHERE id = :id LIMIT 1")
+    suspend fun getWishlistItemById(id: Long): WishlistItemEntity?
+
+    @Transaction
+    suspend fun convertWishlistToAsset(
+        wishlist: WishlistItemEntity,
+        actualPriceCents: Long,
+        purchaseDate: Long,
+        calcMode: CalcMode,
+        replacedItemId: Long? = null,
+        markReplacedStatus: ItemStatus? = null,
+        replacedResaleCents: Long = 0L,
+    ): Long {
+        val newItemId = saveItemWithPredecessorUpdate(
+            item = ItemEntity(
+                name = wishlist.name,
+                categoryId = wishlist.categoryId,
+                purchasePrice = actualPriceCents,
+                purchaseDate = purchaseDate,
+                calcMode = calcMode.name,
+                status = ItemStatus.ACTIVE.name,
+                imagePath = wishlist.imagePath,
+                iconKey = wishlist.iconKey,
+                note = wishlist.note,
+                specTags = wishlist.specTags,
+                subcategory = wishlist.subcategory,
+                replacedItemId = replacedItemId,
+            ),
+            markReplacedStatus = markReplacedStatus,
+            replacedResaleCents = replacedResaleCents,
+        )
+        updateWishlistItem(
+            wishlist.copy(
+                status = WishlistStatus.PURCHASED.name,
+                convertedItemId = newItemId,
+            )
+        )
+        return newItemId
+    }
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertWishlistItem(item: WishlistItemEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertWishlistItems(items: List<WishlistItemEntity>)
+
+    @Update
+    suspend fun updateWishlistItem(item: WishlistItemEntity)
+
+    @Delete
+    suspend fun deleteWishlistItem(item: WishlistItemEntity)
+
+    // ---- Backup Replace ----
+    @Query("DELETE FROM usage_logs")
+    suspend fun clearUsageLogs()
+
+    @Query("DELETE FROM maintenance_records")
+    suspend fun clearMaintenanceRecords()
+
+    @Query("DELETE FROM wishlist_items")
+    suspend fun clearWishlistItems()
+
+    @Query("DELETE FROM items")
+    suspend fun clearItems()
+
+    @Query("DELETE FROM categories")
+    suspend fun clearCategories()
+
+    @Transaction
+    suspend fun replaceAllData(
+        categories: List<CategoryEntity>,
+        items: List<ItemEntity>,
+        maintenanceRecords: List<MaintenanceRecordEntity>,
+        usageLogs: List<UsageLogEntity>,
+        wishlistItems: List<WishlistItemEntity>,
+    ) {
+        clearUsageLogs()
+        clearMaintenanceRecords()
+        clearWishlistItems()
+        clearItems()
+        clearCategories()
+        insertCategories(categories)
+        insertItems(items)
+        insertMaintenanceRecords(maintenanceRecords)
+        insertUsageLogs(usageLogs)
+        insertWishlistItems(wishlistItems)
+    }
+}
