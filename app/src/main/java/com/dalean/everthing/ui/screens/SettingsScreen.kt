@@ -41,9 +41,18 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalContext
 import com.dalean.everthing.reminder.ReminderNotifier
+import com.dalean.everthing.update.CheckUpdateResult
+import com.dalean.everthing.update.GitHubUpdater
+import com.dalean.everthing.update.InstallResult
+import com.dalean.everthing.update.ReleaseInfo
+import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -120,6 +129,32 @@ fun SettingsScreen(
         mutableStateOf(ReminderNotifier.hasNotificationPermission(context))
     }
     var pendingEnableAfterSettings by remember { mutableStateOf(false) }
+    val versionName = remember(context) {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName
+        }.getOrNull().orEmpty().ifBlank { "1.0.0" }
+    }
+    var checkingUpdate by remember { mutableStateOf(false) }
+    var availableRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var downloadingApk by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf(0f) }
+    var downloadedApkFile by remember { mutableStateOf<File?>(null) }
+    var downloadJob by remember { mutableStateOf<Job?>(null) }
+    var pendingInstallAfterPermission by remember { mutableStateOf(false) }
+
+    fun triggerApkInstall(file: File) {
+        when (val result = GitHubUpdater.installApk(context, file)) {
+            InstallResult.Started -> Unit
+            InstallResult.NeedUnknownSourcesPermission -> {
+                pendingInstallAfterPermission = true
+                onShowMessage("请允许安装未知来源应用，返回后将自动安装", ToastTone.INFO)
+                GitHubUpdater.openUnknownSourcesSettings(context)
+            }
+            is InstallResult.Error -> {
+                onShowMessage(result.message, ToastTone.ERROR)
+            }
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -135,6 +170,13 @@ fun SettingsScreen(
                                 ReminderNotifier.checkAndNotify(context, requireEnabledSetting = false)
                             }
                         }
+                    }
+                }
+                if (pendingInstallAfterPermission) {
+                    pendingInstallAfterPermission = false
+                    val apk = downloadedApkFile
+                    if (apk != null && apk.exists() && context.packageManager.canRequestPackageInstalls()) {
+                        triggerApkInstall(apk)
                     }
                 }
             }
@@ -317,12 +359,43 @@ fun SettingsScreen(
             }
         }
 
-        item(key = "footer") {
-            val versionName = remember(context) {
-                runCatching {
-                    context.packageManager.getPackageInfo(context.packageName, 0).versionName
-                }.getOrNull().orEmpty().ifBlank { "1.0.0" }
+        // 关于（检查更新）
+        item(key = "about") {
+            SettingsSection(title = "关于") {
+                IosCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = EverthingDimens.ItemCardRadius,
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    IosValueRow(
+                        label = "检查更新",
+                        value = if (checkingUpdate) "检查中..." else "v$versionName",
+                        onClick = {
+                            if (checkingUpdate) return@IosValueRow
+                            checkingUpdate = true
+                            scope.launch {
+                                when (val result = GitHubUpdater.checkLatestRelease(versionName)) {
+                                    is CheckUpdateResult.UpdateAvailable -> {
+                                        downloadedApkFile = null
+                                        downloadProgress = 0f
+                                        availableRelease = result.release
+                                    }
+                                    is CheckUpdateResult.UpToDate -> {
+                                        onShowMessage("当前已是最新版本（v$versionName）", ToastTone.SUCCESS)
+                                    }
+                                    is CheckUpdateResult.Error -> {
+                                        onShowMessage("检查更新失败：${result.message}", ToastTone.ERROR)
+                                    }
+                                }
+                                checkingUpdate = false
+                            }
+                        },
+                    )
+                }
             }
+        }
+
+        item(key = "footer") {
             Text(
                 text = "Stow · v$versionName",
                 fontSize = 12.sp,
@@ -387,6 +460,52 @@ fun SettingsScreen(
                 pendingMigrateCategory = null
             },
             onDismiss = { pendingMigrateCategory = null },
+        )
+    }
+
+    availableRelease?.let { release ->
+        UpdateReleaseSheet(
+            release = release,
+            downloading = downloadingApk,
+            progress = downloadProgress,
+            downloadedFile = downloadedApkFile,
+            onDownloadAndInstall = {
+                val existing = downloadedApkFile
+                if (existing != null && existing.exists()) {
+                    triggerApkInstall(existing)
+                    return@UpdateReleaseSheet
+                }
+                if (downloadingApk) return@UpdateReleaseSheet
+                downloadingApk = true
+                downloadProgress = 0f
+                downloadJob = scope.launch {
+                    try {
+                        val apkFile = GitHubUpdater.downloadApk(
+                            context = context,
+                            release = release,
+                            onProgress = { p -> downloadProgress = p },
+                        )
+                        downloadedApkFile = apkFile
+                        downloadingApk = false
+                        triggerApkInstall(apkFile)
+                    } catch (_: CancellationException) {
+                        downloadingApk = false
+                        downloadProgress = 0f
+                    } catch (e: Exception) {
+                        downloadingApk = false
+                        onShowMessage("下载失败：${e.localizedMessage ?: "网络异常"}", ToastTone.ERROR)
+                    }
+                }
+            },
+            onOpenInBrowser = {
+                GitHubUpdater.openReleaseInBrowser(context, release.htmlUrl)
+            },
+            onDismiss = {
+                downloadJob?.cancel()
+                downloadJob = null
+                downloadingApk = false
+                availableRelease = null
+            },
         )
     }
 }
@@ -896,6 +1015,135 @@ private fun CategoryMigrateDeleteSheet(
                 ),
             ) {
                 Text("迁移并删除", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpdateReleaseSheet(
+    release: ReleaseInfo,
+    downloading: Boolean,
+    progress: Float,
+    downloadedFile: File?,
+    onDownloadAndInstall: () -> Unit,
+    onOpenInBrowser: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalEverthingPalette.current
+    val sizeText = remember(release.apkSizeBytes) { GitHubUpdater.formatSize(release.apkSizeBytes) }
+
+    IosModalSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "发现新版本 v${release.versionName}",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary,
+                )
+                val subtitle = buildString {
+                    append(release.title)
+                    if (sizeText.isNotEmpty()) {
+                        append(" · ")
+                        append(sizeText)
+                    }
+                }
+                Text(
+                    text = subtitle,
+                    fontSize = 13.sp,
+                    color = palette.textSecondary,
+                )
+            }
+
+            if (release.notes.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 220.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(palette.secondaryContainer)
+                        .verticalScroll(rememberScrollState())
+                        .padding(14.dp),
+                ) {
+                    Text(
+                        text = release.notes,
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
+                        color = palette.textPrimary,
+                    )
+                }
+            }
+
+            if (downloading) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "正在从 GitHub 下载安装包...",
+                            fontSize = 13.sp,
+                            color = palette.textSecondary,
+                        )
+                        Text(
+                            text = "${(progress * 100).toInt()}%",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textPrimary,
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .clip(CircleShape),
+                        color = palette.accent,
+                        trackColor = palette.secondaryContainer,
+                    )
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (release.apkDownloadUrl != null) {
+                    Button(
+                        onClick = onDownloadAndInstall,
+                        enabled = !downloading,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent,
+                        ),
+                    ) {
+                        val buttonText = when {
+                            downloading -> "下载中..."
+                            downloadedFile != null && downloadedFile.exists() -> "立即安装"
+                            else -> "下载并安装"
+                        }
+                        Text(buttonText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+                TextButton(
+                    onClick = onOpenInBrowser,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "在浏览器中打开 Release 页面",
+                        fontSize = 14.sp,
+                        color = palette.textSecondary,
+                    )
+                }
             }
         }
     }
