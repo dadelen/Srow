@@ -695,11 +695,7 @@ fun IosSwitch(
         animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
         label = "iosSwitchTrackColor",
     )
-    val thumbColor by animateColorAsState(
-        targetValue = if (checked) Color.White else palette.card,
-        animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
-        label = "iosSwitchThumbColor",
-    )
+    val thumbColor = if (checked) Color.White else palette.card
     val borderAlphaState = animateFloatAsState(
         targetValue = if (checked) 0f else 1f,
         animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),

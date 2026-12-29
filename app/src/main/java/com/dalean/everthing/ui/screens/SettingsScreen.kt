@@ -10,10 +10,10 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -74,15 +74,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -99,6 +96,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dalean.everthing.R
 import com.dalean.everthing.data.model.AppSkin
 import com.dalean.everthing.data.model.CategoryEntity
 import com.dalean.everthing.data.model.ThemeMode
@@ -698,16 +696,14 @@ private fun SkinPreviewCard(
     val accentColor = if (palette.isVintage) palette.stampAccent else palette.accent
     val checkTint = if (palette.isVintage) Color(0xFFFAF6EC) else palette.onAccent
 
-    val borderColor by animateColorAsState(
-        targetValue = if (isSelected) accentColor else palette.hairline,
-        animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
-        label = "skinPreviewBorder",
-    )
-    val labelBgColor by animateColorAsState(
-        targetValue = if (isSelected) palette.card else palette.secondaryContainer.copy(alpha = 0.28f),
-        animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
-        label = "skinPreviewLabelBg",
-    )
+    // Bind directly to current palette colors (no animateColorAsState lag) so light/dark switches
+    // stay frame-synced with the surrounding card without leaving a white flash behind labels.
+    val borderColor = if (isSelected) accentColor else palette.hairline
+    val labelBgColor = if (isSelected) palette.card else palette.secondaryContainer.copy(alpha = 0.28f)
+    val previewRes = when (skin) {
+        AppSkin.DEFAULT -> R.drawable.skin_preview_default
+        AppSkin.VINTAGE_STAMP -> R.drawable.skin_preview_vintage
+    }
 
     Column(
         modifier = modifier
@@ -733,13 +729,25 @@ private fun SkinPreviewCard(
                 }
             },
     ) {
-        SkinPreviewCanvas(
-            skin = skin,
-            isDark = isDarkPreview,
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(72.dp),
-        )
+                .height(84.dp),
+        ) {
+            Image(
+                painter = painterResource(id = previewRes),
+                contentDescription = "${skin.label}预览",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (isDarkPreview) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.14f)),
+                )
+            }
+        }
         HorizontalDivider(
             thickness = 0.5.dp,
             color = palette.hairline,
@@ -779,268 +787,6 @@ private fun SkinPreviewCard(
                     modifier = Modifier
                         .size(16.dp)
                         .border(1.dp, palette.textTertiary.copy(alpha = 0.45f), CircleShape),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun SkinPreviewCanvas(
-    skin: AppSkin,
-    isDark: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val density = LocalDensity.current
-    val stampDashEffect = remember(density) {
-        with(density) {
-            PathEffect.dashPathEffect(
-                floatArrayOf(2.2.dp.toPx(), 2.8.dp.toPx()),
-                0f,
-            )
-        }
-    }
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val pad = 8.dp.toPx()
-
-        when (skin) {
-            AppSkin.DEFAULT -> {
-                val bg = if (isDark) Color(0xFF0A0A0C) else Color(0xFFF2F2F7)
-                val card = if (isDark) Color(0xFF1C1C1E) else Color(0xFFFFFFFF)
-                val cardBorder = if (isDark) Color(0x1FFFFFFF) else Color(0x10000000)
-                val linePrimary = if (isDark) Color(0xFFE5E5EA) else Color(0xFF1C1C1E)
-                val lineMuted = if (isDark) Color(0xFF545458) else Color(0xFFC7C7CC)
-                val chipTint = if (isDark) Color(0xFF2C2C2E) else Color(0xFFE5E5EA)
-                val accentDot = if (isDark) Color(0xFF0A84FF) else Color(0xFF007AFF)
-
-                drawRect(color = bg)
-
-                val gap = 5.dp.toPx()
-                val heroH = (h - pad * 2f - gap) * 0.48f
-                val heroCr = CornerRadius(6.dp.toPx(), 6.dp.toPx())
-                val heroW = w - pad * 2f
-
-                // Mini hero summary card
-                drawRoundRect(
-                    color = card,
-                    topLeft = Offset(pad, pad),
-                    size = Size(heroW, heroH),
-                    cornerRadius = heroCr,
-                )
-                drawRoundRect(
-                    color = cardBorder,
-                    topLeft = Offset(pad, pad),
-                    size = Size(heroW, heroH),
-                    cornerRadius = heroCr,
-                    style = Stroke(width = 0.6.dp.toPx()),
-                )
-                // Primary metric bar + secondary bar
-                val barStartX = pad + 7.dp.toPx()
-                drawRoundRect(
-                    color = linePrimary,
-                    topLeft = Offset(barStartX, pad + heroH * 0.28f),
-                    size = Size(heroW * 0.34f, 4.5.dp.toPx()),
-                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-                )
-                drawRoundRect(
-                    color = lineMuted,
-                    topLeft = Offset(barStartX, pad + heroH * 0.62f),
-                    size = Size(heroW * 0.22f, 2.5.dp.toPx()),
-                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-                )
-                // Accent pill on top-right
-                val pillW = 14.dp.toPx()
-                val pillH = 6.dp.toPx()
-                drawRoundRect(
-                    color = accentDot.copy(alpha = 0.22f),
-                    topLeft = Offset(pad + heroW - pillW - 7.dp.toPx(), pad + (heroH - pillH) * 0.5f),
-                    size = Size(pillW, pillH),
-                    cornerRadius = CornerRadius(pillH, pillH),
-                )
-
-                // Two-column mini asset cards below
-                val cardTop = pad + heroH + gap
-                val cardH = h - pad - cardTop
-                val colW = (heroW - gap) / 2f
-                val smallCr = CornerRadius(5.dp.toPx(), 5.dp.toPx())
-                for (col in 0..1) {
-                    val left = pad + col * (colW + gap)
-                    drawRoundRect(
-                        color = card,
-                        topLeft = Offset(left, cardTop),
-                        size = Size(colW, cardH),
-                        cornerRadius = smallCr,
-                    )
-                    drawRoundRect(
-                        color = cardBorder,
-                        topLeft = Offset(left, cardTop),
-                        size = Size(colW, cardH),
-                        cornerRadius = smallCr,
-                        style = Stroke(width = 0.6.dp.toPx()),
-                    )
-                    val thumbSize = (cardH * 0.52f).coerceAtLeast(8.dp.toPx())
-                    val thumbY = cardTop + (cardH - thumbSize) * 0.5f
-                    drawRoundRect(
-                        color = chipTint,
-                        topLeft = Offset(left + 5.dp.toPx(), thumbY),
-                        size = Size(thumbSize, thumbSize),
-                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
-                    )
-                    val textX = left + 5.dp.toPx() + thumbSize + 4.dp.toPx()
-                    val textW = (left + colW - 5.dp.toPx() - textX).coerceAtLeast(6.dp.toPx())
-                    drawRoundRect(
-                        color = linePrimary.copy(alpha = 0.78f),
-                        topLeft = Offset(textX, thumbY + 1.dp.toPx()),
-                        size = Size(textW * 0.85f, 3.dp.toPx()),
-                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-                    )
-                    drawRoundRect(
-                        color = lineMuted,
-                        topLeft = Offset(textX, thumbY + thumbSize - 3.dp.toPx()),
-                        size = Size(textW * 0.55f, 2.2.dp.toPx()),
-                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-                    )
-                }
-            }
-
-            AppSkin.VINTAGE_STAMP -> {
-                val paperBg = if (isDark) Color(0xFF1A1613) else Color(0xFFF3ECE0)
-                val cardPaper = if (isDark) Color(0xFF241F1B) else Color(0xFFFAF6EC)
-                val outerBorder = if (isDark) Color(0x70D6C4AC) else Color(0x7A8A7966)
-                val innerBorder = if (isDark) Color(0x42D6C4AC) else Color(0x4D8A7966)
-                val inkPrimary = if (isDark) Color(0xFFE5D7C3) else Color(0xFF382F28)
-                val inkMuted = if (isDark) Color(0xFF837668) else Color(0xFF948678)
-                val stampRed = if (isDark) Color(0xFFD16A5B) else Color(0xFFA24336)
-                val bandSlate = if (isDark) Color(0xFF5C748C) else Color(0xFF4F647A)
-                val bandTerracotta = if (isDark) Color(0xFFBA5D4E) else Color(0xFFB35345)
-
-                drawRect(color = paperBg)
-
-                // Subtle archival horizontal paper rule lines
-                val ruleColor = innerBorder.copy(alpha = 0.25f)
-                val ruleStep = 14.dp.toPx()
-                var ry = ruleStep
-                while (ry < h) {
-                    drawLine(
-                        color = ruleColor,
-                        start = Offset(0f, ry),
-                        end = Offset(w, ry),
-                        strokeWidth = 0.5.dp.toPx(),
-                    )
-                    ry += ruleStep
-                }
-
-                // Left mini archival double-frame card
-                val cardW = (w - pad * 2f) * 0.56f
-                val cardH = h - pad * 2f
-                val cardCr = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                drawRoundRect(
-                    color = cardPaper,
-                    topLeft = Offset(pad, pad),
-                    size = Size(cardW, cardH),
-                    cornerRadius = cardCr,
-                )
-                drawRoundRect(
-                    color = outerBorder,
-                    topLeft = Offset(pad, pad),
-                    size = Size(cardW, cardH),
-                    cornerRadius = cardCr,
-                    style = Stroke(width = 0.9.dp.toPx()),
-                )
-                val inset = 3.dp.toPx()
-                drawRoundRect(
-                    color = innerBorder,
-                    topLeft = Offset(pad + inset, pad + inset),
-                    size = Size(cardW - inset * 2f, cardH - inset * 2f),
-                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-                    style = Stroke(width = 0.6.dp.toPx()),
-                )
-                // Top archival color band
-                val bandInset = 5.5.dp.toPx()
-                drawRoundRect(
-                    color = bandSlate,
-                    topLeft = Offset(pad + bandInset, pad + bandInset),
-                    size = Size(cardW - bandInset * 2f, 5.dp.toPx()),
-                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
-                )
-                // Ink lines inside archival card
-                drawRoundRect(
-                    color = inkPrimary.copy(alpha = 0.82f),
-                    topLeft = Offset(pad + bandInset, pad + 15.dp.toPx()),
-                    size = Size((cardW - bandInset * 2f) * 0.72f, 3.5.dp.toPx()),
-                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
-                )
-                drawRoundRect(
-                    color = inkMuted.copy(alpha = 0.75f),
-                    topLeft = Offset(pad + bandInset, pad + 22.dp.toPx()),
-                    size = Size((cardW - bandInset * 2f) * 0.48f, 2.2.dp.toPx()),
-                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
-                )
-                // Small terracotta seal bar at bottom-left
-                drawRoundRect(
-                    color = stampRed.copy(alpha = 0.85f),
-                    topLeft = Offset(pad + bandInset, pad + cardH - 11.dp.toPx()),
-                    size = Size(14.dp.toPx(), 4.dp.toPx()),
-                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
-                )
-
-                // Right mini perforated postage stamp
-                val stampLeft = pad + cardW + 7.dp.toPx()
-                val stampW = (w - pad - stampLeft).coerceAtLeast(24.dp.toPx())
-                val stampTop = pad + 4.dp.toPx()
-                val stampH = cardH - 8.dp.toPx()
-                drawRect(
-                    color = cardPaper,
-                    topLeft = Offset(stampLeft, stampTop),
-                    size = Size(stampW, stampH),
-                )
-                // Perforated border effect
-                drawRect(
-                    color = outerBorder,
-                    topLeft = Offset(stampLeft, stampTop),
-                    size = Size(stampW, stampH),
-                    style = Stroke(
-                        width = 1.4.dp.toPx(),
-                        pathEffect = stampDashEffect,
-                        cap = StrokeCap.Round,
-                    ),
-                )
-                // Stamp top terracotta band
-                val sPad = 4.dp.toPx()
-                drawRect(
-                    color = bandTerracotta,
-                    topLeft = Offset(stampLeft + sPad, stampTop + sPad),
-                    size = Size((stampW - sPad * 2f).coerceAtLeast(4.dp.toPx()), 4.5.dp.toPx()),
-                )
-                // Mini circular vermilion postmark overlapping bottom-right
-                val pmRadius = 9.5.dp.toPx()
-                val pmCenter = Offset(stampLeft + stampW * 0.54f, stampTop + stampH * 0.62f)
-                drawCircle(
-                    color = stampRed.copy(alpha = 0.55f),
-                    radius = pmRadius,
-                    center = pmCenter,
-                    style = Stroke(width = 1.dp.toPx()),
-                )
-                drawCircle(
-                    color = stampRed.copy(alpha = 0.35f),
-                    radius = pmRadius * 0.68f,
-                    center = pmCenter,
-                    style = Stroke(width = 0.65.dp.toPx()),
-                )
-                // Two short cancellation bars through postmark
-                drawLine(
-                    color = stampRed.copy(alpha = 0.48f),
-                    start = Offset(pmCenter.x - pmRadius * 0.55f, pmCenter.y - 1.5.dp.toPx()),
-                    end = Offset(pmCenter.x + pmRadius * 0.55f, pmCenter.y - 1.5.dp.toPx()),
-                    strokeWidth = 0.8.dp.toPx(),
-                )
-                drawLine(
-                    color = stampRed.copy(alpha = 0.48f),
-                    start = Offset(pmCenter.x - pmRadius * 0.45f, pmCenter.y + 1.5.dp.toPx()),
-                    end = Offset(pmCenter.x + pmRadius * 0.45f, pmCenter.y + 1.5.dp.toPx()),
-                    strokeWidth = 0.8.dp.toPx(),
                 )
             }
         }

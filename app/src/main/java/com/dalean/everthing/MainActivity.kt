@@ -42,7 +42,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -159,12 +161,19 @@ class MainActivity : ComponentActivity() {
             }
             val appSkin = state.settings.appSkin
 
-            LaunchedEffect(isDark, appSkin) {
-                val bgColor = when (appSkin) {
-                    AppSkin.DEFAULT -> if (isDark) android.graphics.Color.BLACK else 0xFFF2F2F7.toInt()
-                    AppSkin.VINTAGE_STAMP -> if (isDark) 0xFF1A1613.toInt() else 0xFFF3ECE0.toInt()
+            val windowBgColor = when (appSkin) {
+                AppSkin.DEFAULT -> if (isDark) android.graphics.Color.BLACK else 0xFFF2F2F7.toInt()
+                AppSkin.VINTAGE_STAMP -> if (isDark) 0xFF1A1613.toInt() else 0xFFF3ECE0.toInt()
+            }
+            var lastWindowBgColor by remember { mutableIntStateOf(0) }
+            SideEffect {
+                if (lastWindowBgColor != windowBgColor) {
+                    lastWindowBgColor = windowBgColor
+                    window.decorView.setBackgroundColor(windowBgColor)
                 }
-                window.decorView.setBackgroundColor(bgColor)
+            }
+
+            LaunchedEffect(isDark, appSkin) {
                 enableEdgeToEdge(
                     statusBarStyle = if (isDark) {
                         SystemBarStyle.dark(Color.Transparent.toArgb())
