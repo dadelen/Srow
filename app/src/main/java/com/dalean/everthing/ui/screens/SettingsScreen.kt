@@ -12,6 +12,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -46,7 +47,6 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.platform.LocalContext
@@ -61,6 +61,7 @@ import kotlinx.coroutines.Job
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -167,7 +168,7 @@ fun SettingsScreen(
     var checkingUpdate by remember { mutableStateOf(false) }
     var availableRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
     var downloadingApk by remember { mutableStateOf(false) }
-    var downloadProgress by remember { mutableStateOf(0f) }
+    val downloadProgressState = remember { mutableFloatStateOf(0f) }
     var downloadedApkFile by remember { mutableStateOf<File?>(null) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
     var pendingInstallAfterPermission by remember { mutableStateOf(false) }
@@ -431,7 +432,7 @@ fun SettingsScreen(
                                 when (val result = GitHubUpdater.checkLatestRelease(versionName)) {
                                     is CheckUpdateResult.UpdateAvailable -> {
                                         downloadedApkFile = null
-                                        downloadProgress = 0f
+                                        downloadProgressState.floatValue = 0f
                                         availableRelease = result.release
                                     }
                                     is CheckUpdateResult.UpToDate -> {
@@ -528,7 +529,7 @@ fun SettingsScreen(
             currentVersion = versionName,
             release = release,
             downloading = downloadingApk,
-            progress = downloadProgress,
+            progressProvider = { downloadProgressState.floatValue },
             downloadedFile = downloadedApkFile,
             onDownloadAndInstall = {
                 val existing = downloadedApkFile
@@ -538,20 +539,24 @@ fun SettingsScreen(
                 }
                 if (downloadingApk) return@UpdateReleaseSheet
                 downloadingApk = true
-                downloadProgress = 0f
+                downloadProgressState.floatValue = 0f
                 downloadJob = scope.launch {
                     try {
                         val apkFile = GitHubUpdater.downloadApk(
                             context = context,
                             release = release,
-                            onProgress = { p -> downloadProgress = p },
+                            onProgress = { p ->
+                                if (p >= downloadProgressState.floatValue) {
+                                    downloadProgressState.floatValue = p
+                                }
+                            },
                         )
                         downloadedApkFile = apkFile
                         downloadingApk = false
                         triggerApkInstall(apkFile)
                     } catch (_: CancellationException) {
                         downloadingApk = false
-                        downloadProgress = 0f
+                        downloadProgressState.floatValue = 0f
                     } catch (e: Exception) {
                         downloadingApk = false
                         onShowMessage("下载失败：${e.localizedMessage ?: "网络异常"}", ToastTone.ERROR)
@@ -562,7 +567,7 @@ fun SettingsScreen(
                 downloadJob?.cancel()
                 downloadJob = null
                 downloadingApk = false
-                downloadProgress = 0f
+                downloadProgressState.floatValue = 0f
             },
             onOpenInBrowser = {
                 GitHubUpdater.openReleaseInBrowser(context, release.htmlUrl)
@@ -1539,7 +1544,7 @@ private fun UpdateReleaseSheet(
     currentVersion: String,
     release: ReleaseInfo,
     downloading: Boolean,
-    progress: Float,
+    progressProvider: () -> Float,
     downloadedFile: File?,
     onDownloadAndInstall: () -> Unit,
     onCancelDownload: () -> Unit,
@@ -1549,11 +1554,6 @@ private fun UpdateReleaseSheet(
     val palette = LocalEverthingPalette.current
     val sizeText = remember(release.apkSizeBytes) { GitHubUpdater.formatSize(release.apkSizeBytes) }
     val isReadyToInstall = downloadedFile != null && downloadedFile.exists()
-    val animatedProgress by animateFloatAsState(
-        targetValue = progress.coerceIn(0f, 1f),
-        animationSpec = EverthingMotion.effectsTween(180),
-        label = "apkDownloadProgress",
-    )
     val badgeBg = if (palette.isVintage) palette.stampAccent.copy(alpha = 0.14f) else palette.greenTint
     val badgeFg = if (palette.isVintage) palette.stampAccent else palette.green
     val primaryBg = if (palette.isVintage) palette.stampAccent else palette.accent
@@ -1651,7 +1651,7 @@ private fun UpdateReleaseSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 250.dp)
+                            .heightIn(max = 260.dp)
                             .verticalScroll(rememberScrollState()),
                     ) {
                         ReleaseNotesMarkdown(
@@ -1662,54 +1662,18 @@ private fun UpdateReleaseSheet(
                 }
             }
 
-            // Smooth expandable download progress card
+            // Smooth expandable download progress card (isolated recomposition, continuous spring)
             AnimatedVisibility(
                 visible = downloading,
                 enter = EverthingMotion.expandVertical(isVintage = palette.isVintage),
                 exit = EverthingMotion.shrinkVertical(isVintage = palette.isVintage),
             ) {
-                IosCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = EverthingDimens.SheetCardRadius,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val downloadedLabel = if (release.apkSizeBytes > 0L) {
-                            val doneBytes = (release.apkSizeBytes * animatedProgress).toLong()
-                            "正在下载 · ${GitHubUpdater.formatSize(doneBytes)} / $sizeText"
-                        } else {
-                            "正在下载安装包..."
-                        }
-                        Text(
-                            text = downloadedLabel,
-                            fontSize = 12.5.sp,
-                            color = palette.textSecondary,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                        )
-                        Text(
-                            text = "${(animatedProgress * 100).toInt()}%",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.textPrimary,
-                            style = TextStyle(fontFeatureSettings = "tnum"),
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    LinearProgressIndicator(
-                        progress = { animatedProgress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(CircleShape),
-                        color = primaryBg,
-                        trackColor = palette.secondaryContainer,
-                        drawStopIndicator = {},
-                    )
-                }
+                DownloadProgressCard(
+                    progressProvider = progressProvider,
+                    totalBytes = release.apkSizeBytes,
+                    sizeText = sizeText,
+                    barColor = primaryBg,
+                )
             }
 
             // Action area
@@ -1780,6 +1744,84 @@ private fun UpdateReleaseSheet(
     }
 }
 
+@Composable
+private fun DownloadProgressCard(
+    progressProvider: () -> Float,
+    totalBytes: Long,
+    sizeText: String,
+    barColor: Color,
+) {
+    val palette = LocalEverthingPalette.current
+    val rawProgress = progressProvider().coerceIn(0f, 1f)
+    // Critically-damped spring preserves velocity across updates, eliminating tween restart jitter
+    val smoothProgress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = spring(
+            dampingRatio = 1.0f,
+            stiffness = 140f,
+            visibilityThreshold = 0.0005f,
+        ),
+        label = "apkSmoothProgress",
+    )
+    val trackColor = palette.secondaryContainer
+
+    IosCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = EverthingDimens.SheetCardRadius,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val downloadedLabel = if (totalBytes > 0L) {
+                val doneBytes = (totalBytes * rawProgress).toLong()
+                "正在下载 · ${GitHubUpdater.formatSize(doneBytes)} / $sizeText"
+            } else {
+                "正在下载安装包..."
+            }
+            Text(
+                text = downloadedLabel,
+                fontSize = 12.5.sp,
+                color = palette.textSecondary,
+                maxLines = 1,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+            Text(
+                text = "${(rawProgress * 100).toInt()}%",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary,
+                maxLines = 1,
+                style = TextStyle(fontFeatureSettings = "tnum"),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+        // Pure Canvas capsule bar avoids Material3 LinearProgressIndicator gap/cap flicker
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp),
+        ) {
+            val radius = CornerRadius(size.height / 2f, size.height / 2f)
+            drawRoundRect(
+                color = trackColor,
+                size = size,
+                cornerRadius = radius,
+            )
+            val fillWidth = (size.width * smoothProgress).coerceIn(0f, size.width)
+            if (fillWidth > 0.5f) {
+                drawRoundRect(
+                    color = barColor,
+                    size = Size(fillWidth.coerceAtLeast(size.height.coerceAtMost(size.width)), size.height),
+                    cornerRadius = radius,
+                )
+            }
+        }
+    }
+}
+
 private sealed interface ReleaseNoteBlock {
     data class Heading(val text: String) : ReleaseNoteBlock
     data class Bullet(val text: String) : ReleaseNoteBlock
@@ -1795,18 +1837,26 @@ private fun ReleaseNotesMarkdown(
     val blocks = remember(notes, versionName) {
         val rawLines = notes.replace("\r\n", "\n").lines()
         val parsed = mutableListOf<ReleaseNoteBlock>()
+        var skipSection = false
         for (raw in rawLines) {
             val line = raw.trim()
             if (line.isEmpty() || line.startsWith("---")) continue
             when {
                 line.startsWith("#") -> {
                     val heading = line.trimStart('#').trim()
+                    // Hide GitHub web-only install instructions inside the in-app update dialog
+                    if (heading.contains("安装说明") || heading.contains("下载说明")) {
+                        skipSection = true
+                        continue
+                    }
+                    skipSection = false
                     // Skip redundant top-level version title already displayed in sheet header
                     if (parsed.isEmpty() && heading.contains(versionName, ignoreCase = true)) {
                         continue
                     }
                     if (heading.isNotEmpty()) parsed.add(ReleaseNoteBlock.Heading(heading))
                 }
+                skipSection -> continue
                 line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ") -> {
                     val item = line.drop(2).trim()
                     if (item.isNotEmpty()) parsed.add(ReleaseNoteBlock.Bullet(item))
@@ -1819,7 +1869,7 @@ private fun ReleaseNotesMarkdown(
 
     val bulletDotColor = if (palette.isVintage) palette.stampAccent else palette.textTertiary
 
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         blocks.forEachIndexed { idx, block ->
             when (block) {
                 is ReleaseNoteBlock.Heading -> {
@@ -1854,8 +1904,8 @@ private fun ReleaseNotesMarkdown(
                                 primaryColor = palette.textPrimary,
                                 codeBg = palette.secondaryContainer,
                             ),
-                            fontSize = 13.sp,
-                            lineHeight = 19.sp,
+                            fontSize = 13.5.sp,
+                            lineHeight = 20.sp,
                             color = palette.textSecondary,
                             modifier = Modifier.weight(1f),
                         )
@@ -1868,8 +1918,8 @@ private fun ReleaseNotesMarkdown(
                             primaryColor = palette.textPrimary,
                             codeBg = palette.secondaryContainer,
                         ),
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
+                        fontSize = 13.5.sp,
+                        lineHeight = 20.sp,
                         color = palette.textSecondary,
                     )
                 }

@@ -142,7 +142,8 @@ object GitHubUpdater {
                 FileOutputStream(tempFile).use { output ->
                     val buffer = ByteArray(16 * 1024)
                     var downloaded = 0L
-                    var lastReported = -1f
+                    var lastReported = 0f
+                    var lastReportTimeNs = 0L
                     while (true) {
                         coroutineContext.ensureActive()
                         val read = input.read(buffer)
@@ -150,10 +151,16 @@ object GitHubUpdater {
                         output.write(buffer, 0, read)
                         downloaded += read
                         if (totalBytes > 0L) {
-                            val progress = (downloaded.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
-                            if (progress - lastReported >= 0.01f || progress >= 1f) {
+                            val progress = (downloaded.toFloat() / totalBytes.toFloat())
+                                .coerceIn(lastReported, 1f)
+                            val nowNs = System.nanoTime()
+                            val elapsedMs = (nowNs - lastReportTimeNs) / 1_000_000L
+                            if ((progress - lastReported >= 0.005f && elapsedMs >= 50L) || progress >= 1f) {
                                 lastReported = progress
-                                onProgress(progress)
+                                lastReportTimeNs = nowNs
+                                withContext(Dispatchers.Main.immediate) {
+                                    onProgress(progress)
+                                }
                             }
                         }
                     }
@@ -165,7 +172,9 @@ object GitHubUpdater {
                 tempFile.copyTo(targetFile, overwrite = true)
                 tempFile.delete()
             }
-            onProgress(1f)
+            withContext(Dispatchers.Main.immediate) {
+                onProgress(1f)
+            }
             targetFile
         } catch (e: Exception) {
             tempFile.delete()
