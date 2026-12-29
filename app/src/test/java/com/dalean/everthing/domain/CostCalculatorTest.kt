@@ -34,67 +34,70 @@ class CostCalculatorTest {
         val breakdown = CostCalculator.calculateBreakdown(item, maintenance, emptyList(), today)
         assertEquals(10L, breakdown.serviceDays)
         assertEquals(11000_00L, breakdown.netCostCents)
-        // ¥10,000 tier buffers active amortization over minimum 730 days
-        assertEquals(11000_00.0 / 730.0, breakdown.dailyCostCents, 0.01)
-        assertEquals(10000_00.0 / 730.0, breakdown.purchaseAmortizationCents!!, 0.01)
-        assertEquals(1000_00.0 / 730.0, breakdown.maintenanceAmortizationCents!!, 0.01)
+        // Single-item breakdown always uses real serviceDays
+        assertEquals(11000_00.0 / 10.0, breakdown.dailyCostCents, 0.01)
+        assertEquals(10000_00.0 / 10.0, breakdown.purchaseAmortizationCents!!, 0.01)
+        assertEquals(1000_00.0 / 10.0, breakdown.maintenanceAmortizationCents!!, 0.01)
         assertEquals(0.10, breakdown.maintenanceRatio, 0.0001)
     }
 
     @Test
-    fun `by-count item with zero uses returns null unit cost but still contributes daily cost to summary`() {
+    fun `by-count item with zero uses returns null unit cost and joins summary only after tier days`() {
         val today = 20000L
         val camera = ItemEntity(
             id = 2,
             name = "Camera",
             categoryId = 1,
             purchasePrice = 1000_00L,
-            purchaseDate = today - 9L, // 10 days -> buffered over 180 days while active
+            purchaseDate = today - 9L, // 10 days < 180-day tier
             calcMode = CalcMode.BY_COUNT.name,
             status = ItemStatus.ACTIVE.name,
         )
         val breakdown = CostCalculator.calculateBreakdown(camera, emptyList(), emptyList(), today)
         assertNull(breakdown.unitCostCents)
-        assertEquals(1000_00.0 / 180.0, breakdown.dailyCostCents, 0.01)
+        assertEquals(1000_00.0 / 10.0, breakdown.dailyCostCents, 0.01)
 
         val summary = CostCalculator.calculateAssetSummary(
             listOf(ItemWithDetails(camera, cat, emptyList(), emptyList(), breakdown))
         )
         assertEquals(1000_00L, summary.totalSpentCents)
-        assertEquals(breakdown.dailyCostCents, summary.activeDailyCostCents, 0.01)
+        assertEquals(0.0, summary.activeDailyCostCents, 0.01)
         assertEquals(1, summary.activeCount)
     }
 
     @Test
-    fun `summary daily cost uses price-tiered buffer for new items and real days once past buffer`() {
+    fun `summary daily cost excludes new items below tier days and includes matured items at real daily rate`() {
         val today = 20000L
-        assertEquals(30L, CostCalculator.minSummaryBufferDays(50_00L))
-        assertEquals(90L, CostCalculator.minSummaryBufferDays(299_00L))
-        assertEquals(180L, CostCalculator.minSummaryBufferDays(1200_00L))
-        assertEquals(365L, CostCalculator.minSummaryBufferDays(6999_00L))
-        assertEquals(730L, CostCalculator.minSummaryBufferDays(14999_00L))
+        assertEquals(7L, CostCalculator.minSummaryBufferDays(50_00L))
+        assertEquals(14L, CostCalculator.minSummaryBufferDays(299_00L))
+        assertEquals(30L, CostCalculator.minSummaryBufferDays(1200_00L))
+        assertEquals(60L, CostCalculator.minSummaryBufferDays(6999_00L))
+        assertEquals(90L, CostCalculator.minSummaryBufferDays(14999_00L))
 
         val newLaptop = ItemEntity(
             id = 10,
             name = "MacBook Pro",
             categoryId = 1,
-            purchasePrice = 14600_00L, // >= 10,000 -> 730d buffer -> 20 yuan/day
-            purchaseDate = today,       // day 1
+            purchasePrice = 14600_00L, // >= 10,000 -> 90d tier
+            purchaseDate = today,       // day 1 (< 90d -> excluded from summary)
         )
         val oldPhone = ItemEntity(
             id = 11,
             name = "iPhone",
             categoryId = 1,
-            purchasePrice = 5000_00L,  // 365d buffer, but held 500 days -> real 10 yuan/day
+            purchasePrice = 5000_00L,  // 60d tier, held 500 days -> included at real 10 yuan/day
             purchaseDate = today - 499L,
         )
         val d1 = ItemWithDetails(newLaptop, cat, emptyList(), emptyList(), CostCalculator.calculateBreakdown(newLaptop, emptyList(), emptyList(), today))
         val d2 = ItemWithDetails(oldPhone, cat, emptyList(), emptyList(), CostCalculator.calculateBreakdown(oldPhone, emptyList(), emptyList(), today))
 
         val summary = CostCalculator.calculateAssetSummary(listOf(d1, d2))
-        assertEquals(20_00.0, d1.breakdown.dailyCostCents, 0.01) // unified with summary buffered rate
+        assertEquals(14600_00.0, d1.breakdown.dailyCostCents, 0.01) // real day-1 rate
         assertEquals(10_00.0, d2.breakdown.dailyCostCents, 0.01)
-        assertEquals(30_00.0, summary.activeDailyCostCents, 0.01) // d1 + d2 == summary
+        assertEquals(10_00.0, summary.activeDailyCostCents, 0.01) // only oldPhone included
+
+        val unfilteredSummary = CostCalculator.calculateAssetSummary(listOf(d1, d2), filterNewItemsByTier = false)
+        assertEquals(14610_00.0, unfilteredSummary.activeDailyCostCents, 0.01)
     }
 
     @Test

@@ -45,15 +45,10 @@ object CostCalculator {
         val calcMode = runCatching { CalcMode.valueOf(item.calcMode) }.getOrDefault(CalcMode.BY_DAY)
         val effectiveEndDate = if (status == ItemStatus.ACTIVE) null else item.endDate
         val serviceDays = calculateServiceDays(item.purchaseDate, effectiveEndDate, todayEpochDay)
-        val amortDays = if (status == ItemStatus.ACTIVE) {
-            maxOf(serviceDays, minSummaryBufferDays(item.purchasePrice))
-        } else {
-            serviceDays
-        }
         val maintenanceTotal = maintenanceRecords.sumOf { it.amount }
         val resale = if (status == ItemStatus.SOLD) item.resalePrice else 0L
         val netCost = item.purchasePrice + maintenanceTotal - resale
-        val dailyCost = netCost.toDouble() / amortDays.toDouble()
+        val dailyCost = netCost.toDouble() / serviceDays.toDouble()
         val useCount = usageLogs.size
 
         val unitCost: Double?
@@ -63,8 +58,8 @@ object CostCalculator {
         when (calcMode) {
             CalcMode.BY_DAY -> {
                 unitCost = dailyCost
-                purchaseAmortization = (item.purchasePrice - resale).toDouble() / amortDays.toDouble()
-                maintenanceAmortization = maintenanceTotal.toDouble() / amortDays.toDouble()
+                purchaseAmortization = (item.purchasePrice - resale).toDouble() / serviceDays.toDouble()
+                maintenanceAmortization = maintenanceTotal.toDouble() / serviceDays.toDouble()
             }
             CalcMode.BY_COUNT -> {
                 if (useCount > 0) {
@@ -99,16 +94,15 @@ object CostCalculator {
     }
 
     /**
-     * Price-tiered minimum amortization window (days) applied uniformly to ACTIVE items
-     * in both single-item breakdowns and macro summary daily cost so a newly purchased
-     * expensive item does not spike daily cost on day 1.
+     * Price-tiered minimum service days required before an ACTIVE item is included
+     * in the macro summary daily cost, preventing day-1 spikes from newly bought gear.
      */
     fun minSummaryBufferDays(purchasePriceCents: Long): Long = when {
-        purchasePriceCents < 10_000L -> 30L       // < ¥100   : 1 month
-        purchasePriceCents < 50_000L -> 90L       // < ¥500   : 3 months
-        purchasePriceCents < 200_000L -> 180L     // < ¥2,000 : 6 months
-        purchasePriceCents < 1_000_000L -> 365L   // < ¥10,000: 1 year
-        else -> 730L                              // >= ¥10,000: 2 years
+        purchasePriceCents < 10_000L -> 7L        // < ¥100   : 7 days
+        purchasePriceCents < 50_000L -> 14L       // < ¥500   : 14 days
+        purchasePriceCents < 200_000L -> 30L      // < ¥2,000 : 30 days
+        purchasePriceCents < 1_000_000L -> 60L    // < ¥10,000: 60 days
+        else -> 90L                               // >= ¥10,000: 90 days
     }
 
     fun bufferedDailyCostCents(detail: ItemWithDetails): Double {
@@ -119,7 +113,10 @@ object CostCalculator {
         return detail.breakdown.netCostCents.toDouble() / effectiveDays.toDouble()
     }
 
-    fun calculateAssetSummary(items: List<ItemWithDetails>): AssetSummary {
+    fun calculateAssetSummary(
+        items: List<ItemWithDetails>,
+        filterNewItemsByTier: Boolean = true,
+    ): AssetSummary {
         var totalPurchase = 0L
         var totalMaintenance = 0L
         var totalResale = 0L
@@ -135,7 +132,9 @@ object CostCalculator {
             when (detail.status) {
                 ItemStatus.ACTIVE -> {
                     activeCount++
-                    activeDailySum += detail.breakdown.dailyCostCents
+                    if (!filterNewItemsByTier || detail.breakdown.serviceDays >= minSummaryBufferDays(detail.item.purchasePrice)) {
+                        activeDailySum += detail.breakdown.dailyCostCents
+                    }
                     activeNetCost += detail.breakdown.netCostCents
                 }
                 ItemStatus.SOLD -> {

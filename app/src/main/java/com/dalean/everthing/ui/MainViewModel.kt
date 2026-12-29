@@ -187,7 +187,10 @@ class MainViewModel(
             )
         }
 
-        val assetSummary = CostCalculator.calculateAssetSummary(allItems)
+        val assetSummary = CostCalculator.calculateAssetSummary(
+            items = allItems,
+            filterNewItemsByTier = settings.dailyCostTierFilterEnabled,
+        )
 
         val allWishlists = db.wishlists.map { w ->
             val addedDays = CostCalculator.calculateWishlistAddedDays(w.createdDate, today)
@@ -602,6 +605,10 @@ class MainViewModel(
 
     fun setRemindersEnabled(enabled: Boolean) {
         viewModelScope.launch { settingsStore.setRemindersEnabled(enabled) }
+    }
+
+    fun setDailyCostTierFilterEnabled(enabled: Boolean) {
+        viewModelScope.launch { settingsStore.setDailyCostTierFilterEnabled(enabled) }
     }
 
     fun moveCategory(categoryId: Long, moveUp: Boolean) {

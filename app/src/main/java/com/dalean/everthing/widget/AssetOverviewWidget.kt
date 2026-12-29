@@ -42,6 +42,7 @@ import com.dalean.everthing.domain.CostCalculator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
 
@@ -52,12 +53,16 @@ class AssetOverviewWidget : GlanceAppWidget() {
     }
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val dao = (context.applicationContext as EverthingApplication).database.dao()
+        val app = context.applicationContext as EverthingApplication
+        val dao = app.database.dao()
+        val settingsStore = app.settingsStore
         val initialSummary = withContext(Dispatchers.IO) {
+            val settings = settingsStore.settingsFlow.first()
             buildSummary(
                 items = dao.getAllItems(),
                 maintenance = dao.getAllMaintenanceRecords(),
                 usage = dao.getAllUsageLogs(),
+                filterNewItemsByTier = settings.dailyCostTierFilterEnabled,
             )
         }
         provideContent {
@@ -66,8 +71,9 @@ class AssetOverviewWidget : GlanceAppWidget() {
                     dao.observeItems(),
                     dao.observeAllMaintenanceRecords(),
                     dao.observeAllUsageLogs(),
-                ) { items, maintenance, usage ->
-                    buildSummary(items, maintenance, usage)
+                    settingsStore.settingsFlow,
+                ) { items, maintenance, usage, settings ->
+                    buildSummary(items, maintenance, usage, settings.dailyCostTierFilterEnabled)
                 }
                     .flowOn(Dispatchers.Default)
                     .distinctUntilChanged()
@@ -81,6 +87,7 @@ class AssetOverviewWidget : GlanceAppWidget() {
         items: List<ItemEntity>,
         maintenance: List<MaintenanceRecordEntity>,
         usage: List<UsageLogEntity>,
+        filterNewItemsByTier: Boolean,
     ): AssetSummary {
         val maintenanceByItem = maintenance.groupBy { it.itemId }
         val usageByItem = usage.groupBy { it.itemId }
@@ -97,7 +104,7 @@ class AssetOverviewWidget : GlanceAppWidget() {
                 breakdown = CostCalculator.calculateBreakdown(item, m, u, today),
             )
         }
-        return CostCalculator.calculateAssetSummary(details)
+        return CostCalculator.calculateAssetSummary(details, filterNewItemsByTier = filterNewItemsByTier)
     }
 }
 

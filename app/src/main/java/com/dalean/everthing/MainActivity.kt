@@ -625,6 +625,7 @@ private fun EverthingAppRoot(
                             onSetThemeMode = viewModel::setThemeMode,
                             onSetCooldownDays = viewModel::setDefaultCooldownDays,
                             onSetRemindersEnabled = viewModel::setRemindersEnabled,
+                            onSetDailyCostTierFilterEnabled = viewModel::setDailyCostTierFilterEnabled,
                             onShowMessage = { msg, tone ->
                                 scope.launch {
                                     snackbarHostState.currentSnackbarData?.dismiss()

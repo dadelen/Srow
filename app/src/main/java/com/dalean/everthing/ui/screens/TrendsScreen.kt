@@ -55,6 +55,7 @@ import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -279,6 +280,58 @@ fun TrendsScreen(
             }
         }
 
+        // Lineage Ledger Card (only shown when at least one >= 2 gen chain exists)
+        if (state.lineageChains.isNotEmpty()) {
+            item(key = "lineage_ledger") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 6.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "换代账本",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary,
+                        )
+                    }
+                    IosCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = EverthingDimens.ItemCardRadius,
+                        contentPadding = PaddingValues(16.dp),
+                    ) {
+                        state.lineageChains.forEachIndexed { idx, chain ->
+                            if (idx > 0) {
+                                Spacer(Modifier.height(8.dp))
+                                HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            val isExpanded = chain.rootId in activeExpandedRoots
+                            LineageLedgerBlock(
+                                chain = chain,
+                                isExpanded = isExpanded,
+                                onToggleExpand = {
+                                    if (onToggleChainRoot != null) {
+                                        onToggleChainRoot(chain.rootId)
+                                    } else {
+                                        localExpandedRoots = if (isExpanded) {
+                                            localExpandedRoots - chain.rootId
+                                        } else {
+                                            localExpandedRoots + chain.rootId
+                                        }
+                                    }
+                                },
+                                onItemClick = onItemClick,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Rankings Card: 最值好物 | 后续支出榜
         item(key = "rankings") {
             IosCard(
@@ -350,14 +403,8 @@ fun TrendsScreen(
                                                 } else {
                                                     "已用 ${detail.breakdown.useCount} 次"
                                                 }
-                                                val maintText = if (detail.breakdown.maintenanceTotalCents <= 0L) {
-                                                    "0 后续"
-                                                } else {
-                                                    val pct = (detail.breakdown.maintenanceRatio * 100).toInt()
-                                                    "后续 ${pct}%"
-                                                }
                                                 Text(
-                                                    text = "$usageText · $maintText",
+                                                    text = usageText,
                                                     fontSize = 11.sp,
                                                     color = palette.textSecondary,
                                                     maxLines = 1,
@@ -388,49 +435,6 @@ fun TrendsScreen(
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
-
-        // Lineage Ledger Card (only shown when at least one >= 2 gen chain exists)
-        if (state.lineageChains.isNotEmpty()) {
-            item(key = "lineage_ledger") {
-                IosCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = EverthingDimens.ItemCardRadius,
-                    contentPadding = PaddingValues(16.dp),
-                ) {
-                    Text(
-                        text = "换代账本",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textPrimary,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    state.lineageChains.forEachIndexed { idx, chain ->
-                        if (idx > 0) {
-                            Spacer(Modifier.height(8.dp))
-                            HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
-                            Spacer(Modifier.height(8.dp))
-                        }
-                        val isExpanded = chain.rootId in activeExpandedRoots
-                        LineageLedgerBlock(
-                            chain = chain,
-                            isExpanded = isExpanded,
-                            onToggleExpand = {
-                                if (onToggleChainRoot != null) {
-                                    onToggleChainRoot(chain.rootId)
-                                } else {
-                                    localExpandedRoots = if (isExpanded) {
-                                        localExpandedRoots - chain.rootId
-                                    } else {
-                                        localExpandedRoots + chain.rootId
-                                    }
-                                }
-                            },
-                            onItemClick = onItemClick,
-                        )
                     }
                 }
             }
@@ -906,24 +910,16 @@ private fun LineageLedgerBlock(
     val palette = LocalEverthingPalette.current
     val haptic = LocalHapticFeedback.current
     val resaleTextColor = palette.green
-    val resaleBarColor = palette.green.copy(alpha = 0.85f)
     val chevronRotationState = animateFloatAsState(
         targetValue = if (isExpanded) 90f else 0f,
         animationSpec = EverthingMotion.snappySpring(),
         label = "lineageChevronRot",
     )
-    val recoveryBarProgress = remember { Animatable(if (isExpanded) 1f else 0f) }
-    LaunchedEffect(isExpanded) {
-        if (isExpanded) {
-            recoveryBarProgress.snapTo(0f)
-            recoveryBarProgress.animateTo(1f, animationSpec = tween(280, easing = EverthingMotion.IosEase))
-        }
-    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
     ) {
-        // Uncluttered outer summary: 2 crisp lines aligned cleanly beside the chevron
+        // Crisp 2-line summary row with compact MoneyText
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -962,24 +958,20 @@ private fun LineageLedgerBlock(
             }
             Column(
                 horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Text(
-                    text = "¥${CostCalculator.formatYuanCompact(chain.totalNetCostCents)}",
-                    fontSize = 15.sp,
-                    lineHeight = 20.sp,
+                MoneyText(
+                    amount = CostCalculator.formatYuanCompact(chain.totalNetCostCents),
+                    amountSize = 16.sp,
+                    symbolSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = palette.textPrimary,
-                    maxLines = 1,
-                    softWrap = false,
-                    textAlign = TextAlign.End,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
                 )
                 if (chain.totalResaleCents > 0L) {
                     Text(
-                        text = "已回血 ¥${CostCalculator.formatYuanCompact(chain.totalResaleCents)}",
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
+                        text = "回血 ¥${CostCalculator.formatYuanCompact(chain.totalResaleCents)}",
+                        fontSize = 11.sp,
+                        lineHeight = 15.sp,
                         fontWeight = FontWeight.Medium,
                         color = resaleTextColor,
                         maxLines = 1,
@@ -1008,132 +1000,69 @@ private fun LineageLedgerBlock(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(palette.secondaryContainer.copy(alpha = if (palette.isDark) 0.55f else 0.45f))
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(top = 4.dp, bottom = 2.dp),
             ) {
-                if (chain.totalResaleCents > 0L) {
-                    val netRatio = (1f - chain.resaleRecoveryRatio).coerceIn(0f, 1f)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.accent),
-                            )
-                            Text(
-                                text = "净投入 ¥${CostCalculator.formatYuanCompact(chain.totalNetCostCents)}",
-                                fontSize = 11.sp,
-                                color = palette.textSecondary,
-                                maxLines = 1,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(resaleBarColor),
-                            )
-                            Text(
-                                text = "二手回血 ¥${CostCalculator.formatYuanCompact(chain.totalResaleCents)}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = resaleTextColor,
-                                maxLines = 1,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(5.dp)
-                            .clip(CircleShape)
-                            .background(palette.secondaryContainer),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .graphicsLayer {
-                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-                                    scaleX = recoveryBarProgress.value.coerceIn(0f, 1f)
-                                },
-                        ) {
-                            if (netRatio > 0.001f) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(netRatio)
-                                        .fillMaxSize()
-                                        .background(palette.accent),
-                                )
-                            }
-                            if (chain.resaleRecoveryRatio > 0.001f) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(chain.resaleRecoveryRatio)
-                                        .fillMaxSize()
-                                        .background(resaleBarColor),
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
-                    Spacer(Modifier.height(6.dp))
-                }
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = palette.hairline,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+
                 val timelineLineColor = palette.textTertiary.copy(alpha = 0.35f)
+                val inactiveDotStrokeColor = palette.textTertiary.copy(alpha = 0.65f)
                 chain.items.forEachIndexed { idx, node ->
                     val isLast = idx == chain.items.lastIndex
                     val isActive = node.status == ItemStatus.ACTIVE
-                    val dotColor = if (isActive) palette.accent else palette.textTertiary.copy(alpha = 0.55f)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .drawBehind {
-                                val cx = 8.dp.toPx()
-                                val dotY = 7.dp.toPx() + 10.dp.toPx()
+                                val cx = 9.dp.toPx()
+                                val dotY = 8.dp.toPx() + 10.dp.toPx()
                                 val strokeW = 1.5.dp.toPx()
+                                val activeR = 3.5.dp.toPx()
+                                val inactiveR = 3.dp.toPx()
+                                val lineGap = if (isActive) activeR else inactiveR + strokeW / 2f
                                 if (idx > 0) {
                                     drawLine(
                                         color = timelineLineColor,
                                         start = Offset(cx, -0.5f),
-                                        end = Offset(cx, dotY),
+                                        end = Offset(cx, (dotY - lineGap).coerceAtLeast(0f)),
                                         strokeWidth = strokeW,
                                     )
                                 }
                                 if (!isLast) {
                                     drawLine(
                                         color = timelineLineColor,
-                                        start = Offset(cx, dotY),
+                                        start = Offset(cx, (dotY + lineGap).coerceAtMost(size.height)),
                                         end = Offset(cx, size.height + 0.5f),
                                         strokeWidth = strokeW,
                                     )
                                 }
-                                drawCircle(
-                                    color = dotColor,
-                                    radius = if (isActive) 3.75.dp.toPx() else 3.dp.toPx(),
-                                    center = Offset(cx, dotY),
-                                )
+                                if (isActive) {
+                                    drawCircle(
+                                        color = palette.accent.copy(alpha = 0.14f),
+                                        radius = 6.dp.toPx(),
+                                        center = Offset(cx, dotY),
+                                    )
+                                    drawCircle(
+                                        color = palette.accent,
+                                        radius = activeR,
+                                        center = Offset(cx, dotY),
+                                    )
+                                } else {
+                                    drawCircle(
+                                        color = inactiveDotStrokeColor,
+                                        radius = inactiveR,
+                                        center = Offset(cx, dotY),
+                                        style = Stroke(width = strokeW),
+                                    )
+                                }
                             }
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { onItemClick(node) }
-                            .padding(start = 22.dp, top = 7.dp, bottom = 7.dp),
-                        verticalAlignment = Alignment.Top,
+                            .padding(start = 24.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Column(
                             modifier = Modifier
@@ -1141,23 +1070,48 @@ private fun LineageLedgerBlock(
                                 .padding(end = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(3.dp),
                         ) {
-                            Text(
-                                text = node.item.name,
-                                fontSize = 14.sp,
-                                lineHeight = 20.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = palette.textPrimary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Text(
+                                    text = node.item.name,
+                                    fontSize = 14.sp,
+                                    lineHeight = 20.sp,
+                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
+                                )
+                                if (isActive) {
+                                    Text(
+                                        text = "服役中",
+                                        fontSize = 11.sp,
+                                        lineHeight = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = palette.green,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(palette.greenTint)
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
                             val usagePart = if (node.calcMode == CalcMode.BY_COUNT) {
                                 if (node.breakdown.useCount > 0) "${node.breakdown.useCount} 次" else "尚未使用"
                             } else {
                                 "${node.breakdown.serviceDays} 天"
                             }
-                            val subText = "$usagePart · ${node.status.label}"
+                            val statusOrResalePart = when {
+                                node.item.resalePrice > 0L -> " · 售出 ¥${CostCalculator.formatYuanCompact(node.item.resalePrice)}"
+                                !isActive -> " · ${node.status.label}"
+                                else -> ""
+                            }
                             Text(
-                                text = subText,
+                                text = "$usagePart$statusOrResalePart",
                                 fontSize = 12.sp,
                                 lineHeight = 16.sp,
                                 color = palette.textSecondary,
@@ -1169,26 +1123,22 @@ private fun LineageLedgerBlock(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(
                                 horizontalAlignment = Alignment.End,
-                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                Text(
-                                    text = "¥${CostCalculator.formatYuanCompact(node.item.purchasePrice)}",
-                                    fontSize = 14.sp,
-                                    lineHeight = 20.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                MoneyText(
+                                    amount = CostCalculator.formatYuanCompact(node.item.purchasePrice),
+                                    amountSize = 14.sp,
+                                    symbolSize = 10.sp,
+                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
                                     color = palette.textPrimary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    textAlign = TextAlign.End,
-                                    style = TextStyle(fontFeatureSettings = "tnum"),
                                 )
                                 node.breakdown.unitCostCents?.let { unit ->
                                     val suffix = if (node.calcMode == CalcMode.BY_DAY) "/天" else "/次"
                                     Text(
                                         text = "¥${CostCalculator.formatYuanDoubleCompact(unit)}$suffix",
-                                        fontSize = 12.sp,
-                                        lineHeight = 16.sp,
-                                        color = palette.textSecondary,
+                                        fontSize = 11.sp,
+                                        lineHeight = 15.sp,
+                                        color = palette.textTertiary,
                                         maxLines = 1,
                                         softWrap = false,
                                         textAlign = TextAlign.End,
@@ -1201,7 +1151,7 @@ private fun LineageLedgerBlock(
                                 imageVector = IosIcons.ChevronRight,
                                 contentDescription = "查看详情",
                                 tint = palette.textTertiary,
-                                modifier = Modifier.size(15.dp),
+                                modifier = Modifier.size(14.dp),
                             )
                         }
                     }

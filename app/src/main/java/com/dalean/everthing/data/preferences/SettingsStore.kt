@@ -19,6 +19,7 @@ data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val defaultCooldownDays: Int = 7,
     val remindersEnabled: Boolean = true,
+    val dailyCostTierFilterEnabled: Boolean = true,
 )
 
 class SettingsStore(private val context: Context) {
@@ -28,6 +29,7 @@ class SettingsStore(private val context: Context) {
         val DEFAULT_COOLDOWN_DAYS = intPreferencesKey("default_cooldown_days")
         val SEEDED_CATEGORY_VERSION = intPreferencesKey("seeded_category_version")
         val REMINDERS_ENABLED = booleanPreferencesKey("reminders_enabled")
+        val DAILY_COST_TIER_FILTER_ENABLED = booleanPreferencesKey("daily_cost_tier_filter_enabled")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -37,6 +39,7 @@ class SettingsStore(private val context: Context) {
             themeMode = themeMode,
             defaultCooldownDays = (prefs[Keys.DEFAULT_COOLDOWN_DAYS] ?: 7).coerceAtLeast(1),
             remindersEnabled = prefs[Keys.REMINDERS_ENABLED] ?: true,
+            dailyCostTierFilterEnabled = prefs[Keys.DAILY_COST_TIER_FILTER_ENABLED] ?: true,
         )
     }
 
@@ -50,6 +53,10 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setRemindersEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.REMINDERS_ENABLED] = enabled }
+    }
+
+    suspend fun setDailyCostTierFilterEnabled(enabled: Boolean) {
+        context.dataStore.edit { it[Keys.DAILY_COST_TIER_FILTER_ENABLED] = enabled }
     }
 
     suspend fun restoreSettings(

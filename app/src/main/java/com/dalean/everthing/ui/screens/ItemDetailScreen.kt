@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
@@ -477,43 +478,60 @@ fun ItemDetailScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                     ) {
                         val timelineLineColor = palette.textTertiary.copy(alpha = 0.35f)
+                        val inactiveDotStrokeColor = palette.textTertiary.copy(alpha = 0.65f)
                         lineageChain.items.forEachIndexed { idx, node ->
                             val isCurrent = node.item.id == detail.item.id
                             val isLast = idx == lineageChain.items.lastIndex
-                            val dotColor = if (isCurrent) palette.accent else palette.textTertiary.copy(alpha = 0.55f)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .drawBehind {
-                                        val cx = 8.dp.toPx()
+                                        val cx = 9.dp.toPx()
                                         val dotY = 8.dp.toPx() + 10.dp.toPx()
                                         val strokeW = 1.5.dp.toPx()
+                                        val activeR = 3.5.dp.toPx()
+                                        val inactiveR = 3.dp.toPx()
+                                        val lineGap = if (isCurrent) activeR else inactiveR + strokeW / 2f
                                         if (idx > 0) {
                                             drawLine(
                                                 color = timelineLineColor,
                                                 start = Offset(cx, -0.5f),
-                                                end = Offset(cx, dotY),
+                                                end = Offset(cx, (dotY - lineGap).coerceAtLeast(0f)),
                                                 strokeWidth = strokeW,
                                             )
                                         }
                                         if (!isLast) {
                                             drawLine(
                                                 color = timelineLineColor,
-                                                start = Offset(cx, dotY),
+                                                start = Offset(cx, (dotY + lineGap).coerceAtMost(size.height)),
                                                 end = Offset(cx, size.height + 0.5f),
                                                 strokeWidth = strokeW,
                                             )
                                         }
-                                        drawCircle(
-                                            color = dotColor,
-                                            radius = if (isCurrent) 4.dp.toPx() else 3.dp.toPx(),
-                                            center = Offset(cx, dotY),
-                                        )
+                                        if (isCurrent) {
+                                            drawCircle(
+                                                color = palette.accent.copy(alpha = 0.14f),
+                                                radius = 6.dp.toPx(),
+                                                center = Offset(cx, dotY),
+                                            )
+                                            drawCircle(
+                                                color = palette.accent,
+                                                radius = activeR,
+                                                center = Offset(cx, dotY),
+                                            )
+                                        } else {
+                                            drawCircle(
+                                                color = inactiveDotStrokeColor,
+                                                radius = inactiveR,
+                                                center = Offset(cx, dotY),
+                                                style = Stroke(width = strokeW),
+                                            )
+                                        }
                                     }
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable(enabled = !isCurrent) { onOpenItem(node.item.id) }
-                                    .padding(start = 22.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.Top,
+                                    .padding(start = 24.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(
                                     modifier = Modifier

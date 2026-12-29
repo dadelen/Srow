@@ -107,6 +107,7 @@ fun SettingsScreen(
     onSetThemeMode: (ThemeMode) -> Unit,
     onSetCooldownDays: (Int) -> Unit,
     onSetRemindersEnabled: (Boolean) -> Unit,
+    onSetDailyCostTierFilterEnabled: (Boolean) -> Unit,
     onShowMessage: (String, ToastTone) -> Unit = { _, _ -> },
     onAddCategory: (String, String) -> Unit,
     onUpdateCategory: (CategoryEntity) -> Unit,
@@ -123,6 +124,7 @@ fun SettingsScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var showCooldownSheet by remember { mutableStateOf(false) }
     var showCategoryManageSheet by remember { mutableStateOf(false) }
+    var showDailyCostTierRuleSheet by remember { mutableStateOf(false) }
     var pendingDeleteCategory by remember { mutableStateOf<CategoryEntity?>(null) }
     var pendingMigrateCategory by remember { mutableStateOf<CategoryEntity?>(null) }
     var hasNotificationPermission by remember {
@@ -332,6 +334,43 @@ fun SettingsScreen(
                             },
                         )
                     }
+                    IosGroupedDivider()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "新购阶梯过滤",
+                                fontSize = 15.sp,
+                                color = palette.textPrimary,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(CircleShape)
+                                    .clickable { showDailyCostTierRuleSheet = true },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = IosIcons.Info,
+                                    contentDescription = "查看新购阶梯过滤规则",
+                                    tint = palette.textTertiary,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            }
+                        }
+                        IosSwitch(
+                            checked = state.settings.dailyCostTierFilterEnabled,
+                            onCheckedChange = onSetDailyCostTierFilterEnabled,
+                        )
+                    }
                 }
             }
         }
@@ -416,6 +455,12 @@ fun SettingsScreen(
                 onSetCooldownDays(days)
                 showCooldownSheet = false
             },
+        )
+    }
+
+    if (showDailyCostTierRuleSheet) {
+        DailyCostTierRuleSheet(
+            onDismiss = { showDailyCostTierRuleSheet = false },
         )
     }
 
@@ -1144,6 +1189,93 @@ private fun UpdateReleaseSheet(
                         color = palette.textSecondary,
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DailyCostTierRuleSheet(
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalEverthingPalette.current
+    val tiers = remember {
+        listOf(
+            "< ¥100" to "满 7 天计入",
+            "¥100 ~ ¥499.99" to "满 14 天计入",
+            "¥500 ~ ¥1,999.99" to "满 30 天计入",
+            "¥2,000 ~ ¥9,999.99" to "满 60 天计入",
+            "≥ ¥10,000" to "满 90 天计入",
+        )
+    }
+
+    IosModalSheet(
+        onDismissRequest = onDismiss,
+        containerColor = palette.background,
+    ) {
+        val sheetDismiss = LocalIosSheetDismiss.current
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(
+                text = "新购阶梯过滤规则",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary,
+            )
+            Text(
+                text = "开启后，单件物品仍按实际服役天数计算日均，但未满对应价格阶梯天数的新购在役物品暂不计入顶部总日均，避免首日拉高均值；关闭后，所有在役物品立即按实际日均计入总日均。",
+                fontSize = 13.sp,
+                lineHeight = 19.sp,
+                color = palette.textSecondary,
+            )
+            IosCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = EverthingDimens.SheetCardRadius,
+                contentPadding = PaddingValues(0.dp),
+            ) {
+                tiers.forEachIndexed { idx, (priceRange, ruleText) ->
+                    if (idx > 0) IosGroupedDivider()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = priceRange,
+                            fontSize = 14.sp,
+                            color = palette.textPrimary,
+                            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                        Text(
+                            text = ruleText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary,
+                            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                }
+            }
+            Button(
+                onClick = { sheetDismiss?.invoke(onDismiss) ?: onDismiss() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.accent,
+                    contentColor = palette.onAccent,
+                ),
+            ) {
+                Text("知道了", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
         }
     }
