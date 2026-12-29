@@ -12,6 +12,11 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -44,6 +49,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,8 +64,10 @@ import com.dalean.everthing.update.ReleaseInfo
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -79,6 +87,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -101,6 +110,7 @@ import com.dalean.everthing.data.model.AppSkin
 import com.dalean.everthing.data.model.CategoryEntity
 import com.dalean.everthing.data.model.ThemeMode
 import com.dalean.everthing.ui.MainUiState
+import com.dalean.everthing.ui.components.Haptics
 import com.dalean.everthing.ui.components.IosCard
 import com.dalean.everthing.ui.components.IosConfirmSheet
 import com.dalean.everthing.ui.components.IosFormInputRow
@@ -126,6 +136,13 @@ private sealed interface CategoryManageStep {
     data class Edit(val existing: CategoryEntity?) : CategoryManageStep
 }
 
+private sealed interface UpdateCheckInlineState {
+    data object Idle : UpdateCheckInlineState
+    data object Checking : UpdateCheckInlineState
+    data object UpToDate : UpdateCheckInlineState
+    data object Failed : UpdateCheckInlineState
+}
+
 @Composable
 fun SettingsScreen(
     state: MainUiState,
@@ -147,6 +164,7 @@ fun SettingsScreen(
 ) {
     val palette = LocalEverthingPalette.current
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     var showCooldownSheet by remember { mutableStateOf(false) }
@@ -163,13 +181,27 @@ fun SettingsScreen(
             context.packageManager.getPackageInfo(context.packageName, 0).versionName
         }.getOrNull().orEmpty().ifBlank { "1.0.0" }
     }
-    var checkingUpdate by remember { mutableStateOf(false) }
+    var updateCheckState by remember { mutableStateOf<UpdateCheckInlineState>(UpdateCheckInlineState.Idle) }
     var availableRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
     var downloadingApk by remember { mutableStateOf(false) }
     val downloadProgressState = remember { mutableFloatStateOf(0f) }
     var downloadedApkFile by remember { mutableStateOf<File?>(null) }
     var downloadJob by remember { mutableStateOf<Job?>(null) }
     var pendingInstallAfterPermission by remember { mutableStateOf(false) }
+
+    LaunchedEffect(updateCheckState) {
+        when (updateCheckState) {
+            UpdateCheckInlineState.UpToDate -> {
+                delay(3200L)
+                updateCheckState = UpdateCheckInlineState.Idle
+            }
+            UpdateCheckInlineState.Failed -> {
+                delay(4500L)
+                updateCheckState = UpdateCheckInlineState.Idle
+            }
+            else -> Unit
+        }
+    }
 
     fun triggerApkInstall(file: File) {
         when (val result = GitHubUpdater.installApk(context, file)) {
@@ -412,7 +444,7 @@ fun SettingsScreen(
             }
         }
 
-        // 关于（检查更新）
+        // 关于（检查更新，行内原位反馈）
         item(key = "about") {
             SettingsSection(title = "关于") {
                 IosCard(
@@ -420,30 +452,133 @@ fun SettingsScreen(
                     cornerRadius = EverthingDimens.ItemCardRadius,
                     contentPadding = PaddingValues(0.dp),
                 ) {
-                    IosValueRow(
-                        label = "检查更新",
-                        value = if (checkingUpdate) "检查中..." else "v$versionName",
-                        onClick = {
-                            if (checkingUpdate) return@IosValueRow
-                            checkingUpdate = true
-                            scope.launch {
-                                when (val result = GitHubUpdater.checkLatestRelease(versionName)) {
-                                    is CheckUpdateResult.UpdateAvailable -> {
-                                        downloadedApkFile = null
-                                        downloadProgressState.floatValue = 0f
-                                        availableRelease = result.release
-                                    }
-                                    is CheckUpdateResult.UpToDate -> {
-                                        onShowMessage("当前已是最新版本（v$versionName）", ToastTone.SUCCESS)
-                                    }
-                                    is CheckUpdateResult.Error -> {
-                                        onShowMessage("检查更新失败：${result.message}", ToastTone.ERROR)
+                    val isChecking = updateCheckState == UpdateCheckInlineState.Checking
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = !isChecking) {
+                                updateCheckState = UpdateCheckInlineState.Checking
+                                scope.launch {
+                                    when (val result = GitHubUpdater.checkLatestRelease(versionName)) {
+                                        is CheckUpdateResult.UpdateAvailable -> {
+                                            downloadedApkFile = null
+                                            downloadProgressState.floatValue = 0f
+                                            availableRelease = result.release
+                                            updateCheckState = UpdateCheckInlineState.Idle
+                                        }
+                                        is CheckUpdateResult.UpToDate -> {
+                                            Haptics.success(view)
+                                            updateCheckState = UpdateCheckInlineState.UpToDate
+                                        }
+                                        is CheckUpdateResult.Error -> {
+                                            updateCheckState = UpdateCheckInlineState.Failed
+                                        }
                                     }
                                 }
-                                checkingUpdate = false
                             }
-                        },
-                    )
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "检查更新",
+                            fontSize = 15.sp,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                        AnimatedContent(
+                            targetState = updateCheckState,
+                            transitionSpec = {
+                                (fadeIn(EverthingMotion.effectsTween(200)) +
+                                    scaleIn(EverthingMotion.effectsTween(200), initialScale = 0.94f)) togetherWith
+                                    (fadeOut(EverthingMotion.effectsTween(140)) +
+                                        scaleOut(EverthingMotion.effectsTween(140), targetScale = 0.96f))
+                            },
+                            label = "updateCheckInlineStatus",
+                        ) { status ->
+                            when (status) {
+                                UpdateCheckInlineState.Idle -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Text(
+                                            text = "v$versionName",
+                                            fontSize = 15.sp,
+                                            color = palette.textSecondary,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                            maxLines = 1,
+                                        )
+                                        Icon(
+                                            imageVector = IosIcons.ChevronRight,
+                                            contentDescription = null,
+                                            tint = palette.textTertiary,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                }
+                                UpdateCheckInlineState.Checking -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(14.dp),
+                                            strokeWidth = 1.6.dp,
+                                            color = palette.textTertiary,
+                                        )
+                                        Text(
+                                            text = "检查中",
+                                            fontSize = 14.sp,
+                                            color = palette.textSecondary,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                UpdateCheckInlineState.UpToDate -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = IosIcons.CheckCircle,
+                                            contentDescription = null,
+                                            tint = palette.green,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            text = "已是最新",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = palette.green,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                                UpdateCheckInlineState.Failed -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = IosIcons.WarningCircle,
+                                            contentDescription = null,
+                                            tint = palette.red,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = "检查失败，重试",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = palette.red,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

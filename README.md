@@ -2,11 +2,11 @@
 
 纯本地离线、无广告、无社交的个人物品全生命周期持有成本（TCO）与理性消费记录 Android 应用。
 
-> 包名：`com.dalean.everthing` ｜ 当前版本：`v1.1.0` ｜ 最低支持：Android 8.0（API 26，arm64-v8a）
+> 包名：`com.dalean.everthing` ｜ 当前版本：`v1.1.1` ｜ 最低支持：Android 8.0（API 26，arm64-v8a）
 
 ## 下载安装
 
-前往 [Releases](https://github.com/dadelen/Srow/releases) 页面下载最新版本的 `Stow-v1.1.0-arm64.apk` 直接安装使用，或在应用内「设置 → 检查更新」直接下载安装。
+前往 [Releases](https://github.com/dadelen/Srow/releases) 页面下载最新版本的 `Stow-v1.1.1-arm64.apk` 直接安装使用，或在应用内「设置 → 检查更新」直接下载安装。
 
 完整版本记录请参阅 [CHANGELOG.md](./CHANGELOG.md)。
 
