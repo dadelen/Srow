@@ -72,6 +72,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHostState
@@ -463,7 +464,13 @@ fun IosModalSheet(
                         onDragStopped = { velocity -> settleDrag(velocity) },
                     )
                     .clip(shape)
-                    .background(containerColor)
+                    .then(
+                        if (palette.isVintage && containerColor == palette.background) {
+                            Modifier.vintagePaperBackground()
+                        } else {
+                            Modifier.background(containerColor)
+                        }
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
@@ -784,16 +791,32 @@ fun IosCard(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalEverthingPalette.current
-    val shape = RoundedCornerShape(cornerRadius)
-    val cardShadow = if (palette.isDark) {
+    val effectiveRadius = if (palette.isVintage) minOf(cornerRadius, 12.dp) else cornerRadius
+    val shape = RoundedCornerShape(effectiveRadius)
+    val surfaceModifier = if (palette.isVintage) {
         Modifier
+            .vintageArchivalCardSurface(
+                cardColor = palette.card,
+                outerBorderColor = palette.frameBorderOuter,
+                innerBorderColor = palette.frameBorderInner,
+                isDark = palette.isDark,
+                cornerRadius = effectiveRadius,
+            )
+            .clip(shape)
     } else {
-        Modifier.shadow(
-            elevation = 2.dp,
-            shape = shape,
-            ambientColor = Color.Black.copy(alpha = 0.04f),
-            spotColor = Color.Black.copy(alpha = 0.05f),
-        )
+        val cardShadow = if (palette.isDark) {
+            Modifier
+        } else {
+            Modifier.shadow(
+                elevation = 2.dp,
+                shape = shape,
+                ambientColor = Color.Black.copy(alpha = 0.04f),
+                spotColor = Color.Black.copy(alpha = 0.05f),
+            )
+        }
+        cardShadow
+            .clip(shape)
+            .background(palette.card)
     }
     val pressModifier = if (onClick != null) {
         val interactionSource = remember { MutableInteractionSource() }
@@ -811,22 +834,23 @@ fun IosCard(
                 scaleX = pressScale
                 scaleY = pressScale
             }
-            .then(cardShadow)
-            .clip(shape)
-            .background(palette.card)
+            .then(surfaceModifier)
             .clickable(
                 interactionSource = interactionSource,
                 indication = LocalIndication.current,
                 onClick = onClick,
             )
     } else {
-        cardShadow
-            .clip(shape)
-            .background(palette.card)
+        surfaceModifier
     }
 
+    val effectivePadding = if (palette.isVintage && contentPadding == PaddingValues(0.dp)) {
+        PaddingValues(5.dp)
+    } else {
+        contentPadding
+    }
     Column(
-        modifier = modifier.then(pressModifier).padding(contentPadding),
+        modifier = modifier.then(pressModifier).padding(effectivePadding),
         content = content,
     )
 }
@@ -885,7 +909,7 @@ fun IosFormInputRow(
                 onValueChange = onValueChange,
                 singleLine = singleLine,
                 keyboardOptions = keyboardOptions,
-                textStyle = TextStyle(
+                textStyle = LocalTextStyle.current.copy(
                     fontSize = 15.sp,
                     color = palette.textPrimary,
                     textAlign = TextAlign.End,
@@ -990,6 +1014,7 @@ fun ItemThumbnail(
                 .fillMaxSize()
                 .padding(if (showBackground) 4.dp else 0.dp),
             contentScale = ContentScale.Fit,
+            colorFilter = vintageImageColorFilter(palette),
         )
     }
 }
@@ -1002,11 +1027,12 @@ fun MoneyText(
     symbolSize: TextUnit = 15.sp,
     suffixSize: TextUnit = 11.sp,
     color: Color = LocalEverthingPalette.current.textPrimary,
+    suffixColor: Color = LocalEverthingPalette.current.textSecondary,
     fontWeight: FontWeight = FontWeight.SemiBold,
     minScale: Float = 0.62f,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalEverthingPalette.current
+    val localTextStyle = LocalTextStyle.current
     val textMeasurer = rememberTextMeasurer()
     val isNegative = amount.startsWith("-")
     val cleanAmount = amount.removePrefix("-")
@@ -1066,7 +1092,7 @@ fun MoneyText(
                 SpanStyle(
                     fontSize = suffixSize * scale,
                     fontWeight = FontWeight.Normal,
-                    color = palette.textSecondary,
+                    color = suffixColor,
                 )
             ) {
                 append(suffix)
@@ -1075,14 +1101,15 @@ fun MoneyText(
     }
 
     BoxWithConstraints(modifier = modifier) {
-        val baseText = remember(amount, suffix, amountSize, symbolSize, suffixSize, color, fontWeight) {
+        val baseText = remember(amount, suffix, amountSize, symbolSize, suffixSize, color, suffixColor, fontWeight) {
             buildText(1f)
         }
         val maxWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
-        val scale = remember(baseText, maxWidthPx, minScale) {
+        val scale = remember(baseText, maxWidthPx, minScale, localTextStyle.fontFamily) {
             if (maxWidthPx > 0) {
                 val measuredWidth = textMeasurer.measure(
                     text = baseText,
+                    style = localTextStyle,
                     maxLines = 1,
                     softWrap = false,
                     constraints = Constraints(),
@@ -1118,14 +1145,15 @@ fun AutoFitText(
     textAlign: TextAlign? = null,
     modifier: Modifier = Modifier,
 ) {
+    val localTextStyle = LocalTextStyle.current
     val textMeasurer = rememberTextMeasurer()
     BoxWithConstraints(modifier = modifier) {
         val maxWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
-        val scale = remember(text, fontSize, fontWeight, maxWidthPx, minScale) {
+        val scale = remember(text, fontSize, fontWeight, maxWidthPx, minScale, localTextStyle.fontFamily) {
             if (maxWidthPx > 0) {
                 val measuredWidth = textMeasurer.measure(
                     text = text,
-                    style = TextStyle(fontSize = fontSize, fontWeight = fontWeight),
+                    style = localTextStyle.copy(fontSize = fontSize, fontWeight = fontWeight),
                     maxLines = 1,
                     softWrap = false,
                     constraints = Constraints(),
@@ -2383,7 +2411,7 @@ fun CategorySubcategoryPickerSheet(
                                         singleLine = true,
                                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                                         keyboardActions = KeyboardActions(onDone = { submitCustomSub() }),
-                                        textStyle = TextStyle(fontSize = 14.sp, color = palette.textPrimary),
+                                        textStyle = LocalTextStyle.current.copy(fontSize = 14.sp, color = palette.textPrimary),
                                         cursorBrush = SolidColor(palette.accent),
                                         modifier = Modifier.fillMaxWidth(),
                                     )
@@ -2556,20 +2584,38 @@ fun EmptyPlaceholder(
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (icon != null) {
-            Box(
-                modifier = Modifier
-                    .padding(bottom = 4.dp)
-                    .size(54.dp)
-                    .clip(CircleShape)
-                    .background(palette.secondaryContainer),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = palette.textSecondary,
-                    modifier = Modifier.size(24.dp),
-                )
+            if (palette.isVintage) {
+                VintageStampShowcaseFrame(
+                    size = 86.dp,
+                    ornate = false,
+                    accentColor = palette.frameBorderOuter,
+                    modifier = Modifier
+                        .padding(bottom = 8.dp)
+                        .graphicsLayer { rotationZ = -8f },
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = palette.textSecondary.copy(alpha = 0.85f),
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .padding(bottom = 4.dp)
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .background(palette.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = palette.textSecondary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
             }
         }
         Text(
@@ -2588,19 +2634,21 @@ fun EmptyPlaceholder(
             )
         }
         if (!actionLabel.isNullOrBlank() && onAction != null) {
+            val ctaBg = if (palette.isVintage) palette.stampAccent else palette.accent
+            val ctaFg = if (palette.isVintage) Color(0xFFFAF6EC) else palette.onAccent
             Box(
                 modifier = Modifier
                     .padding(top = 6.dp)
                     .heightIn(min = 38.dp)
                     .clip(CircleShape)
-                    .background(palette.accent)
+                    .background(ctaBg)
                     .clickable(onClick = onAction)
-                    .padding(horizontal = 18.dp, vertical = 9.dp),
+                    .padding(horizontal = 20.dp, vertical = 9.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     text = actionLabel,
-                    color = palette.onAccent,
+                    color = ctaFg,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
                 )

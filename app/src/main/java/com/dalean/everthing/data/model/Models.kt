@@ -114,6 +114,12 @@ data class LineageChain(
         get() = subcategoryLabel ?: latest.category.name
 }
 
+data class LineageSuggestion(
+    val key: String,
+    val displayTitle: String,
+    val items: List<ItemWithDetails>, // chronological: oldest -> newest
+)
+
 data class ParsedOrderDraft(
     val name: String? = null,
     val priceCents: Long? = null,

@@ -3,6 +3,7 @@ package com.dalean.everthing.domain
 import com.dalean.everthing.data.model.ItemStatus
 import com.dalean.everthing.data.model.ItemWithDetails
 import com.dalean.everthing.data.model.LineageChain
+import com.dalean.everthing.data.model.LineageSuggestion
 import com.dalean.everthing.domain.classification.CategoryTaxonomy
 
 object LineageCalculator {
@@ -164,20 +165,12 @@ object LineageCalculator {
         return allItems
             .filter { candidate ->
                 val id = candidate.item.id
-                val candSub = candidate.item.subcategory?.trim()?.takeIf { it.isNotEmpty() && it != CategoryTaxonomy.OTHER }
-                val candIsOtherPrimary = CategoryTaxonomy.canonicalPrimaryName(candidate.category.name) == CategoryTaxonomy.OTHER
-                val candIsOtherBucket = candSub == null && candIsOtherPrimary
-                val matchesScope = when {
-                    targetSub != null -> candSub == targetSub || candIsOtherBucket
-                    targetHasExplicitPrimary -> (candidate.item.categoryId == preferredCategoryId && candSub == null) || candIsOtherBucket
-                    else -> candIsOtherBucket
-                }
                 when {
                     editingItemId != null && id == editingItemId -> false
                     id in descendantIds -> false
                     id == currentReplacedId -> true
                     id in claimedPredecessorIds -> false
-                    else -> matchesScope
+                    else -> true
                 }
             }
             .sortedWith(
@@ -187,10 +180,81 @@ object LineageCalculator {
                         targetSub != null && candSub == targetSub
                     }
                     .thenByDescending {
-                        preferredCategoryId != null && preferredCategoryId != 0L && it.item.categoryId == preferredCategoryId
+                        targetHasExplicitPrimary && it.item.categoryId == preferredCategoryId
                     }
+                    .thenByDescending { it.status == ItemStatus.ACTIVE }
                     .thenByDescending { it.item.purchaseDate }
                     .thenByDescending { it.item.id }
+            )
+    }
+
+    /**
+     * Finds the best active, unclaimed predecessor candidate in the same subcategory
+     * to power proactive auto-suggestion when creating a new asset.
+     */
+    fun findActiveAutoSuggestion(
+        allItems: List<ItemWithDetails>,
+        editingItemId: Long?,
+        subcategory: String?,
+    ): ItemWithDetails? {
+        val targetSub = subcategory?.trim()?.takeIf { it.isNotEmpty() && it != CategoryTaxonomy.OTHER }
+            ?: return null
+        val claimedPredecessorIds = allItems
+            .filter { it.item.id != editingItemId }
+            .mapNotNull { it.item.replacedItemId }
+            .toSet()
+
+        return allItems
+            .filter { candidate ->
+                val id = candidate.item.id
+                val candSub = candidate.item.subcategory?.trim()
+                (editingItemId == null || id != editingItemId) &&
+                    candidate.status == ItemStatus.ACTIVE &&
+                    id !in claimedPredecessorIds &&
+                    candSub == targetSub
+            }
+            .sortedWith(
+                compareByDescending<ItemWithDetails> { it.item.purchaseDate }
+                    .thenByDescending { it.item.id }
+            )
+            .firstOrNull()
+    }
+
+    /**
+     * Scans unchained items grouped by explicit subcategory and suggests
+     * chronological >= 2 item groups that look like upgrade lineages.
+     */
+    fun findSuggestedLineages(
+        allItems: List<ItemWithDetails>,
+        existingChains: List<LineageChain>,
+    ): List<LineageSuggestion> {
+        if (allItems.size < 2) return emptyList()
+        val chainedIds = existingChains
+            .flatMap { chain -> chain.items.map { it.item.id } }
+            .toSet()
+        val chronComparator = compareBy<ItemWithDetails>({ it.item.purchaseDate }, { it.item.id })
+
+        return allItems
+            .filter { detail ->
+                detail.item.id !in chainedIds &&
+                    detail.item.replacedItemId == null &&
+                    !detail.item.subcategory.isNullOrBlank() &&
+                    detail.item.subcategory.trim() != CategoryTaxonomy.OTHER
+            }
+            .groupBy { it.item.subcategory!!.trim() }
+            .mapNotNull { (sub, group) ->
+                if (group.size < 2) return@mapNotNull null
+                val ordered = group.sortedWith(chronComparator)
+                LineageSuggestion(
+                    key = sub,
+                    displayTitle = sub,
+                    items = ordered,
+                )
+            }
+            .sortedWith(
+                compareByDescending<LineageSuggestion> { it.items.size }
+                    .thenByDescending { it.items.last().item.purchaseDate }
+                    .thenBy { it.displayTitle }
             )
     }
 }

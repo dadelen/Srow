@@ -158,6 +158,14 @@ class EverthingRepository(
         WidgetUpdater.refreshAllAsync(context)
     }
 
+    suspend fun linkItemsAsLineage(
+        orderedItemIds: List<Long>,
+        retireActivePredecessors: Boolean = true,
+    ) {
+        dao.linkItemsAsLineage(orderedItemIds, retireActivePredecessors)
+        WidgetUpdater.refreshAllAsync(context)
+    }
+
     suspend fun updateItemStatus(
         item: ItemEntity,
         newStatus: ItemStatus,

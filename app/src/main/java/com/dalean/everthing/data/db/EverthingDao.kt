@@ -168,6 +168,36 @@ interface EverthingDao {
         deleteItem(item)
     }
 
+    @Transaction
+    suspend fun linkItemsAsLineage(
+        orderedItemIds: List<Long>,
+        retireActivePredecessors: Boolean = true,
+    ) {
+        if (orderedItemIds.size < 2) return
+        val loaded = orderedItemIds.mapNotNull { getItemById(it) }
+        if (loaded.size < 2) return
+        for (i in loaded.indices) {
+            val current = loaded[i]
+            val prev = if (i > 0) loaded[i - 1] else null
+            val next = if (i < loaded.lastIndex) loaded[i + 1] else null
+            var updated = if (prev != null && current.replacedItemId != prev.id) {
+                current.copy(replacedItemId = prev.id)
+            } else {
+                current
+            }
+            if (retireActivePredecessors && next != null && updated.status == ItemStatus.ACTIVE.name) {
+                updated = updated.copy(
+                    status = ItemStatus.RETIRED.name,
+                    resalePrice = 0L,
+                    endDate = next.purchaseDate.coerceAtLeast(updated.purchaseDate),
+                )
+            }
+            if (updated != current) {
+                updateItem(updated)
+            }
+        }
+    }
+
     @Query("SELECT (SELECT COUNT(*) FROM items WHERE imagePath = :imagePath) + (SELECT COUNT(*) FROM wishlist_items WHERE imagePath = :imagePath)")
     suspend fun countImageReferences(imagePath: String): Int
 

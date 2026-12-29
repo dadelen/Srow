@@ -124,68 +124,69 @@ class LineageCalculatorTest {
         assertTrue(1L in ids) // current predecessor allowed
         assertFalse(2L in ids) // self excluded
         assertFalse(3L in ids) // descendant excluded
-        assertFalse(4L in ids) // different explicit primary excluded
-        assertTrue(5L in ids) // same unsubcategorized primary allowed
+        assertTrue(4L in ids) // cross-category predecessor now searchable
+        assertTrue(5L in ids) // same primary prioritized ahead of cross-category
         assertTrue(6L in ids) // other bucket allowed
-        // Current predecessor first
+        // Current predecessor first, same primary before different primary
         assertEquals(1L, candidatesForB.first().item.id)
+        assertTrue(ids.indexOf(5L) < ids.indexOf(4L))
     }
 
     @Test
-    fun availablePredecessorsForExplicitSubcategoryIncludesOnlyMatchingSubcategoryAndOtherBucket() {
+    fun availablePredecessorsPrioritizesSameSubcategoryThenSamePrimaryThenOthers() {
         val oldPhone = makeDetail(id = 1, name = "iPhone 13", cat = catDigital, subcategory = "手机", priceCents = 500_000, purchaseDate = today - 700)
         val laptop = makeDetail(id = 2, name = "MacBook", cat = catDigital, subcategory = "电脑", priceCents = 900_000, purchaseDate = today - 600)
         val bike = makeDetail(id = 3, name = "Road Bike", cat = catOutdoor, subcategory = "自行车", priceCents = 400_000, purchaseDate = today - 500)
         val digitalNoSub = makeDetail(id = 4, name = "Mystery Gadget", cat = catDigital, subcategory = null, priceCents = 100_000, purchaseDate = today - 400)
         val homeNoSub = makeDetail(id = 5, name = "Lamp", cat = catHome, subcategory = null, priceCents = 20_000, purchaseDate = today - 300)
-        val otherNull = makeDetail(id = 6, name = "Old Thing", cat = catOther, subcategory = null, priceCents = 30_000, purchaseDate = today - 200)
-        val otherExplicitSub = makeDetail(id = 7, name = "Gift Box", cat = catOther, subcategory = "礼盒礼品", priceCents = 20_000, purchaseDate = today - 150)
-        val otherLabelSub = makeDetail(id = 8, name = "Misc Item", cat = catOther, subcategory = "其他", priceCents = 10_000, purchaseDate = today - 100)
 
         val candidates = LineageCalculator.availablePredecessors(
-            allItems = listOf(oldPhone, laptop, bike, digitalNoSub, homeNoSub, otherNull, otherExplicitSub, otherLabelSub),
+            allItems = listOf(oldPhone, laptop, bike, digitalNoSub, homeNoSub),
             editingItemId = null,
             preferredCategoryId = catDigital.id,
             preferredSubcategory = "手机",
             preferredCategoryName = catDigital.name,
         )
-        assertEquals(listOf(1L, 8L, 6L), candidates.map { it.item.id })
+        val ids = candidates.map { it.item.id }
+        assertEquals(5, ids.size)
+        // Same subcategory first
+        assertEquals(1L, ids[0])
+        // Same primary next (sorted by purchaseDate desc: 4 then 2)
+        assertEquals(listOf(4L, 2L), ids.subList(1, 3))
+        // Cross-primary items still available at the end
+        assertEquals(setOf(3L, 5L), ids.subList(3, 5).toSet())
     }
 
     @Test
-    fun availablePredecessorsForOtherCategoryShowsOnlyOtherBucket() {
-        val phone = makeDetail(id = 1, name = "iPhone", cat = catDigital, subcategory = "手机", priceCents = 500_000, purchaseDate = today - 500)
-        val digitalNoSub = makeDetail(id = 2, name = "Gadget", cat = catDigital, subcategory = null, priceCents = 100_000, purchaseDate = today - 400)
-        val otherNull = makeDetail(id = 3, name = "Other 1", cat = catOther, subcategory = null, priceCents = 30_000, purchaseDate = today - 300)
-        val otherLabel = makeDetail(id = 4, name = "Other 2", cat = catOther, subcategory = "其他", priceCents = 20_000, purchaseDate = today - 200)
-        val otherGift = makeDetail(id = 5, name = "Gift", cat = catOther, subcategory = "礼盒礼品", priceCents = 20_000, purchaseDate = today - 100)
+    fun findActiveAutoSuggestionMatchesLatestUnclaimedActiveInSameSubcategory() {
+        val retiredPhone = makeDetail(id = 1, name = "iPhone 12", cat = catDigital, subcategory = "手机", priceCents = 500_000, purchaseDate = today - 900, status = ItemStatus.RETIRED)
+        val activePhone1 = makeDetail(id = 2, name = "iPhone 14", cat = catDigital, subcategory = "手机", priceCents = 600_000, purchaseDate = today - 400, status = ItemStatus.ACTIVE)
+        val activePhone2 = makeDetail(id = 3, name = "iPhone 15", cat = catDigital, subcategory = "手机", priceCents = 700_000, purchaseDate = today - 100, status = ItemStatus.ACTIVE)
+        val activeLaptop = makeDetail(id = 4, name = "MacBook", cat = catDigital, subcategory = "电脑", priceCents = 900_000, purchaseDate = today - 50, status = ItemStatus.ACTIVE)
 
-        val candidates = LineageCalculator.availablePredecessors(
-            allItems = listOf(phone, digitalNoSub, otherNull, otherLabel, otherGift),
+        val suggestion = LineageCalculator.findActiveAutoSuggestion(
+            allItems = listOf(retiredPhone, activePhone1, activePhone2, activeLaptop),
             editingItemId = null,
-            preferredCategoryId = catOther.id,
-            preferredSubcategory = null,
-            preferredCategoryName = catOther.name,
+            subcategory = "手机",
         )
-        assertEquals(listOf(4L, 3L), candidates.map { it.item.id })
+        assertEquals(3L, suggestion?.item?.id)
     }
 
     @Test
-    fun availablePredecessorsForExplicitPrimaryWithoutSubcategoryExcludesDifferentSubcategoriesAndPrimaries() {
-        val digitalNoSub = makeDetail(id = 1, name = "Gadget", cat = catDigital, subcategory = null, priceCents = 100_000, purchaseDate = today - 500)
-        val phone = makeDetail(id = 2, name = "iPhone", cat = catDigital, subcategory = "手机", priceCents = 500_000, purchaseDate = today - 400)
-        val homeNoSub = makeDetail(id = 3, name = "Lamp", cat = catHome, subcategory = null, priceCents = 20_000, purchaseDate = today - 300)
-        val otherNull = makeDetail(id = 4, name = "Other 1", cat = catOther, subcategory = null, priceCents = 30_000, purchaseDate = today - 200)
-        val otherLabel = makeDetail(id = 5, name = "Other 2", cat = catOther, subcategory = "其他", priceCents = 20_000, purchaseDate = today - 100)
+    fun findSuggestedLineagesGroupsUnchainedSameSubcategoryChronologically() {
+        val phone1 = makeDetail(id = 1, name = "iPhone 13", cat = catDigital, subcategory = "手机", priceCents = 500_000, purchaseDate = today - 800, status = ItemStatus.RETIRED)
+        val phone2 = makeDetail(id = 2, name = "iPhone 16", cat = catDigital, subcategory = "手机", priceCents = 700_000, purchaseDate = today - 100, status = ItemStatus.ACTIVE)
+        val soloLaptop = makeDetail(id = 3, name = "MacBook", cat = catDigital, subcategory = "电脑", priceCents = 900_000, purchaseDate = today - 300, status = ItemStatus.ACTIVE)
+        val other1 = makeDetail(id = 4, name = "Misc 1", cat = catOther, subcategory = "其他", priceCents = 10_000, purchaseDate = today - 200)
+        val other2 = makeDetail(id = 5, name = "Misc 2", cat = catOther, subcategory = "其他", priceCents = 10_000, purchaseDate = today - 100)
 
-        val candidates = LineageCalculator.availablePredecessors(
-            allItems = listOf(digitalNoSub, phone, homeNoSub, otherNull, otherLabel),
-            editingItemId = null,
-            preferredCategoryId = catDigital.id,
-            preferredSubcategory = null,
-            preferredCategoryName = catDigital.name,
-        )
-        assertEquals(listOf(1L, 5L, 4L), candidates.map { it.item.id })
+        val all = listOf(phone2, soloLaptop, phone1, other1, other2)
+        val chains = LineageCalculator.buildChains(all, today)
+        val suggestions = LineageCalculator.findSuggestedLineages(all, chains)
+
+        assertEquals(1, suggestions.size)
+        assertEquals("手机", suggestions.first().displayTitle)
+        assertEquals(listOf(1L, 2L), suggestions.first().items.map { it.item.id })
     }
 
     @Test

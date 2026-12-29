@@ -22,14 +22,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
@@ -38,14 +36,10 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,9 +47,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -67,7 +59,6 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.dalean.everthing.data.model.CalcMode
 import com.dalean.everthing.data.model.ItemAttention
-import com.dalean.everthing.data.model.ItemSortOption
 import com.dalean.everthing.data.model.ItemStatus
 import com.dalean.everthing.data.model.ItemWithDetails
 import com.dalean.everthing.domain.CostCalculator
@@ -84,7 +75,12 @@ import com.dalean.everthing.ui.components.LocalIosSheetDismiss
 import com.dalean.everthing.ui.components.MoneyText
 import com.dalean.everthing.ui.components.SegmentedItem
 import com.dalean.everthing.ui.components.StatusPillBadge
+import com.dalean.everthing.ui.components.VintagePostmarkWatermark
 import com.dalean.everthing.ui.components.WrapFlowRow
+import com.dalean.everthing.ui.components.vintageImageColorFilter
+import com.dalean.everthing.ui.components.vintagePaperBackground
+import com.dalean.everthing.ui.components.vintageStampInnerFrame
+import com.dalean.everthing.ui.components.vintageStampPaperSurface
 import com.dalean.everthing.ui.theme.EverthingDimens
 import com.dalean.everthing.ui.theme.EverthingMotion
 import com.dalean.everthing.ui.theme.LocalEverthingPalette
@@ -97,45 +93,21 @@ fun AssetsScreen(
     bottomPadding: Dp,
     resolveImage: (String?) -> File?,
     onToggleStatus: (ItemStatus?) -> Unit,
-    onSelectCategoryFilter: (Long?, String?) -> Unit,
-    onUpdateSearchQuery: (String) -> Unit,
-    onClearFilters: () -> Unit,
-    onSelectSort: (ItemSortOption) -> Unit,
+    onOpenSearch: () -> Unit,
     onItemClick: (ItemWithDetails) -> Unit,
     onQuickCheckIn: (ItemWithDetails) -> Unit,
     onAddClick: () -> Unit = {},
     gridState: LazyGridState = rememberLazyGridState(),
 ) {
     val palette = LocalEverthingPalette.current
-    var showSortSheet by remember { mutableStateOf(false) }
-    var showFilterSheet by remember { mutableStateOf(false) }
     var showAttentionSheet by remember { mutableStateOf(false) }
-    var searchExpanded by remember { mutableStateOf(false) }
-    val searchBarVisible = searchExpanded || state.assetSearchQuery.isNotBlank()
-    val searchFocusRequester = remember { FocusRequester() }
-    LaunchedEffect(searchExpanded) {
-        if (searchExpanded) {
-            searchFocusRequester.requestFocus()
-        }
-    }
-    val hasActiveFilter = state.selectedCategoryId != null ||
-        state.selectedSubcategoryFilter != null
-    val activeFilterLabel = remember(
-        state.categories,
-        state.selectedCategoryId,
-        state.selectedSubcategoryFilter,
-    ) {
-        val catName = state.categories.firstOrNull { it.id == state.selectedCategoryId }?.name
-        state.selectedSubcategoryFilter ?: catName ?: "筛选"
-    }
-    val isCustomSort = state.selectedSortOption != ItemSortOption.UNIT_COST_DESC
 
     LazyVerticalGrid(
         state = gridState,
         columns = GridCells.Fixed(2),
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background),
+            .vintagePaperBackground(),
         contentPadding = PaddingValues(
             start = EverthingDimens.ScreenHorizontalPadding,
             end = EverthingDimens.ScreenHorizontalPadding,
@@ -177,126 +149,57 @@ fun AssetsScreen(
                         fontWeight = FontWeight.Medium,
                         color = palette.textSecondary,
                     )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                    val actionBtnSize = if (palette.isVintage) 38.dp else 40.dp
+                    val vintageCircleBorder = if (palette.isVintage) {
+                        Modifier.border(0.8.dp, palette.frameBorderOuter, CircleShape)
+                    } else {
+                        Modifier
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(actionBtnSize)
+                            .clip(CircleShape)
+                            .background(palette.card)
+                            .then(vintageCircleBorder)
+                            .clickable(onClick = onOpenSearch),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(if (searchBarVisible) palette.accent else palette.card)
-                                .clickable {
-                                    if (searchBarVisible) {
-                                        searchExpanded = false
-                                        onUpdateSearchQuery("")
-                                    } else {
-                                        searchExpanded = true
-                                    }
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = IosIcons.Search,
-                                contentDescription = "搜索",
-                                tint = if (searchBarVisible) palette.onAccent else palette.textSecondary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
+                        Icon(
+                            imageVector = IosIcons.Search,
+                            contentDescription = "搜索",
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                    Spacer(Modifier.size(6.dp))
+                    Box(modifier = Modifier.fillMaxWidth()) {
                         AnimatedContent(
-                            targetState = hasActiveFilter,
+                            targetState = state.assetSummary.activeDailyCostCents,
                             transitionSpec = {
                                 fadeIn(EverthingMotion.effectsTween(160)) togetherWith
                                     fadeOut(EverthingMotion.microTween())
                             },
-                            label = "filterChipTransition",
-                        ) { active ->
-                            if (active) {
-                                Row(
-                                    modifier = Modifier
-                                        .height(34.dp)
-                                        .clip(CircleShape)
-                                        .background(palette.accent)
-                                        .clickable { showFilterSheet = true }
-                                        .padding(start = 12.dp, end = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = activeFilterLabel,
-                                        color = palette.onAccent,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 96.dp),
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .clickable(onClick = onClearFilters),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = IosIcons.Close,
-                                            contentDescription = "清除筛选",
-                                            tint = palette.onAccent,
-                                            modifier = Modifier.size(13.dp),
-                                        )
-                                    }
-                                }
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .clickable { showFilterSheet = true },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = IosIcons.Filter,
-                                        contentDescription = "分类筛选",
-                                        tint = palette.textSecondary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(if (isCustomSort) palette.accent else palette.card)
-                                .clickable { showSortSheet = true },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = IosIcons.Sort,
-                                contentDescription = "排序",
-                                tint = if (isCustomSort) palette.onAccent else palette.textSecondary,
-                                modifier = Modifier.size(18.dp),
+                            label = "heroDailyCost",
+                        ) { cents ->
+                            MoneyText(
+                                amount = CostCalculator.formatYuanDoubleCompact(cents),
+                                suffix = "/天",
+                                amountSize = 36.sp,
+                                symbolSize = 21.sp,
+                                suffixSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
                             )
                         }
-                    }
-                }
-                    Spacer(Modifier.size(6.dp))
-                    AnimatedContent(
-                        targetState = state.assetSummary.activeDailyCostCents,
-                        transitionSpec = {
-                            fadeIn(EverthingMotion.effectsTween(160)) togetherWith
-                                fadeOut(EverthingMotion.microTween())
-                        },
-                        label = "heroDailyCost",
-                    ) { cents ->
-                        MoneyText(
-                            amount = CostCalculator.formatYuanDoubleCompact(cents),
-                            suffix = "/天",
-                            amountSize = 36.sp,
-                            symbolSize = 21.sp,
-                            suffixSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
+                        if (palette.isVintage) {
+                            VintagePostmarkWatermark(
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .size(width = 112.dp, height = 56.dp),
+                                waveOnLeft = true,
+                                rotationDegrees = -4f,
+                            )
+                        }
                     }
                     Spacer(Modifier.size(14.dp))
                     IosSlidingSegmentedControl(
@@ -308,94 +211,7 @@ fun AssetsScreen(
                 }
 
                 AnimatedVisibility(
-                    visible = searchBarVisible,
-                    enter = EverthingMotion.expandVertical(),
-                    exit = EverthingMotion.shrinkVertical(),
-                ) {
-                    Column {
-                        Spacer(Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(palette.card)
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = IosIcons.Search,
-                                    contentDescription = null,
-                                    tint = palette.textTertiary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Box(
-                                    modifier = Modifier.weight(1f),
-                                    contentAlignment = Alignment.CenterStart,
-                                ) {
-                                    if (state.assetSearchQuery.isEmpty()) {
-                                        Text(
-                                            text = "搜索名称、分类、规格或备注",
-                                            fontSize = 14.sp,
-                                            color = palette.textTertiary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = state.assetSearchQuery,
-                                        onValueChange = onUpdateSearchQuery,
-                                        singleLine = true,
-                                        textStyle = TextStyle(fontSize = 14.sp, color = palette.textPrimary),
-                                        cursorBrush = SolidColor(palette.accent),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .focusRequester(searchFocusRequester),
-                                    )
-                                }
-                                if (state.assetSearchQuery.isNotEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(20.dp)
-                                            .clip(CircleShape)
-                                            .background(palette.secondaryContainer)
-                                            .clickable { onUpdateSearchQuery("") },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = IosIcons.Close,
-                                            contentDescription = "清除搜索",
-                                            tint = palette.textPrimary,
-                                            modifier = Modifier.size(12.dp),
-                                        )
-                                    }
-                                }
-                            }
-                            Text(
-                                text = "取消",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = palette.textSecondary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        searchExpanded = false
-                                        onUpdateSearchQuery("")
-                                    }
-                                    .padding(horizontal = 4.dp, vertical = 8.dp),
-                            )
-                        }
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = state.attentionItems.isNotEmpty() && !searchBarVisible,
+                    visible = state.attentionItems.isNotEmpty(),
                     enter = EverthingMotion.expandVertical(),
                     exit = EverthingMotion.shrinkVertical(),
                 ) {
@@ -448,74 +264,14 @@ fun AssetsScreen(
 
         if (state.filteredItems.isEmpty()) {
             item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                val crossStatusMatchCount = remember(
-                    state.allItems,
-                    state.selectedStatusFilter,
-                    state.selectedCategoryId,
-                    state.selectedSubcategoryFilter,
-                    state.assetSearchQuery,
-                ) {
-                    val q = state.assetSearchQuery.trim().lowercase()
-                    if (q.isEmpty() || state.selectedStatusFilter == null) {
-                        0
-                    } else {
-                        state.allItems.count { detail ->
-                            val matchesCat = state.selectedCategoryId == null || detail.item.categoryId == state.selectedCategoryId
-                            val matchesSub = state.selectedSubcategoryFilter == null || detail.item.subcategory == state.selectedSubcategoryFilter
-                            val matchesQuery = detail.item.name.lowercase().contains(q) ||
-                                detail.category.name.lowercase().contains(q) ||
-                                (detail.item.subcategory?.lowercase()?.contains(q) == true) ||
-                                (detail.item.specTags?.lowercase()?.contains(q) == true) ||
-                                (detail.item.note?.lowercase()?.contains(q) == true)
-                            matchesCat && matchesSub && matchesQuery
-                        }
-                    }
-                }
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    val isCompletelyEmpty = state.allItems.isEmpty()
-                    EmptyPlaceholder(
-                        icon = IosIcons.TabAssets,
-                        title = if (isCompletelyEmpty) "暂无物品" else "当前筛选下暂无物品",
-                        subtitle = if (isCompletelyEmpty) "点击右下角 + 或分享订单截图快速录入" else null,
-                        actionLabel = when {
-                            isCompletelyEmpty -> "添加第一件物品"
-                            crossStatusMatchCount == 0 && (hasActiveFilter || state.assetSearchQuery.isNotBlank()) -> "清空筛选"
-                            else -> null
-                        },
-                        onAction = when {
-                            isCompletelyEmpty -> onAddClick
-                            crossStatusMatchCount == 0 && (hasActiveFilter || state.assetSearchQuery.isNotBlank()) -> {
-                                {
-                                    onClearFilters()
-                                    if (state.assetSearchQuery.isNotBlank()) {
-                                        searchExpanded = false
-                                        onUpdateSearchQuery("")
-                                    }
-                                }
-                            }
-                            else -> null
-                        },
-                    )
-                    if (crossStatusMatchCount > 0) {
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(palette.card)
-                                .clickable { onToggleStatus(null) }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                        ) {
-                            Text(
-                                text = "全部状态中有 $crossStatusMatchCount 件匹配 · 切换查看",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = palette.textPrimary,
-                            )
-                        }
-                    }
-                }
+                val isCompletelyEmpty = state.allItems.isEmpty()
+                EmptyPlaceholder(
+                    icon = IosIcons.TabAssets,
+                    title = if (isCompletelyEmpty) "暂无物品" else "当前状态下暂无物品",
+                    subtitle = if (isCompletelyEmpty) "点击右下角 + 或分享订单截图快速录入" else null,
+                    actionLabel = if (isCompletelyEmpty) "添加第一件物品" else null,
+                    onAction = if (isCompletelyEmpty) onAddClick else null,
+                )
             }
         } else {
             // 2-Column 1:1 Square Rounded Asset Cards Grid (clean instant filter updates, zero overlap flicker)
@@ -529,74 +285,6 @@ fun AssetsScreen(
                 )
             }
         }
-    }
-
-    if (showSortSheet) {
-        IosModalSheet(
-            onDismissRequest = { showSortSheet = false },
-            containerColor = palette.background,
-        ) {
-            val dismissAnd = LocalIosSheetDismiss.current ?: { it() }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Text(
-                    text = "排序方式",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textPrimary,
-                )
-                IosCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 18.dp,
-                    contentPadding = PaddingValues(0.dp),
-                ) {
-                    ItemSortOption.entries.forEachIndexed { idx, option ->
-                        if (idx > 0) IosGroupedDivider()
-                        val selected = option == state.selectedSortOption
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onSelectSort(option)
-                                    dismissAnd { showSortSheet = false }
-                                }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = option.label,
-                                fontSize = 15.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = palette.textPrimary,
-                            )
-                            if (selected) {
-                                Icon(
-                                    imageVector = IosIcons.Check,
-                                    contentDescription = null,
-                                    tint = palette.textPrimary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    if (showFilterSheet) {
-        AssetFilterSheet(
-            state = state,
-            onSelectCategoryFilter = onSelectCategoryFilter,
-            onClearFilters = onClearFilters,
-            onDismiss = { showFilterSheet = false },
-        )
     }
 
     if (showAttentionSheet) {
@@ -710,218 +398,7 @@ private fun AttentionItemsSheet(
 }
 
 @Composable
-private fun AssetFilterSheet(
-    state: MainUiState,
-    onSelectCategoryFilter: (Long?, String?) -> Unit,
-    onClearFilters: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val palette = LocalEverthingPalette.current
-    var activeCategoryId by remember(state.selectedCategoryId) {
-        mutableStateOf(state.selectedCategoryId)
-    }
-    val statusMatchedItems = remember(state.allItems, state.selectedStatusFilter) {
-        state.allItems.filter { detail ->
-            state.selectedStatusFilter == null || detail.status == state.selectedStatusFilter
-        }
-    }
-    val countByCategory = remember(statusMatchedItems) {
-        statusMatchedItems.groupingBy { it.item.categoryId }.eachCount()
-    }
-    val activeCategory = remember(state.categories, activeCategoryId) {
-        state.categories.firstOrNull { it.id == activeCategoryId }
-    }
-    val subCounts = remember(statusMatchedItems, activeCategoryId) {
-        if (activeCategoryId == null) {
-            emptyList()
-        } else {
-            statusMatchedItems
-                .filter { it.item.categoryId == activeCategoryId && !it.item.subcategory.isNullOrBlank() }
-                .groupingBy { it.item.subcategory!! }
-                .eachCount()
-                .entries
-                .sortedByDescending { it.value }
-                .map { it.key to it.value }
-        }
-    }
-    val hasAnyFilter = state.selectedCategoryId != null ||
-        state.selectedSubcategoryFilter != null
-
-    IosModalSheet(
-        onDismissRequest = onDismiss,
-        containerColor = palette.background,
-    ) {
-        val dismissAnd = LocalIosSheetDismiss.current ?: { it() }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "分类筛选",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textPrimary,
-                )
-                if (hasAnyFilter) {
-                    TextButton(
-                        onClick = {
-                            onClearFilters()
-                            activeCategoryId = null
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) {
-                        Text("重置", fontSize = 13.sp, color = palette.textSecondary)
-                    }
-                }
-            }
-
-            Text(
-                text = "大类",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.textSecondary,
-                modifier = Modifier.padding(horizontal = 2.dp),
-            )
-            WrapFlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalSpacing = 8.dp,
-                verticalSpacing = 8.dp,
-            ) {
-                val allActive = activeCategoryId == null
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(EverthingDimens.ChipRadius))
-                        .background(if (allActive) palette.accent else palette.card)
-                        .clickable {
-                            activeCategoryId = null
-                            onSelectCategoryFilter(null, null)
-                        }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                ) {
-                    Text(
-                        text = "全部 ${statusMatchedItems.size}",
-                        fontSize = 13.sp,
-                        fontWeight = if (allActive) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (allActive) palette.onAccent else palette.textPrimary,
-                    )
-                }
-                state.categories.forEach { cat ->
-                    val count = countByCategory[cat.id] ?: 0
-                    val active = activeCategoryId == cat.id
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(EverthingDimens.ChipRadius))
-                            .background(if (active) palette.accent else palette.card)
-                            .clickable {
-                                activeCategoryId = cat.id
-                                onSelectCategoryFilter(cat.id, null)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                    ) {
-                        Text(
-                            text = if (count > 0) "${cat.name} $count" else cat.name,
-                            fontSize = 13.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (active) palette.onAccent else if (count > 0) palette.textPrimary else palette.textTertiary,
-                        )
-                    }
-                }
-            }
-
-            AnimatedVisibility(
-                visible = activeCategory != null && subCounts.isNotEmpty(),
-                enter = EverthingMotion.expandVertical(),
-                exit = EverthingMotion.shrinkVertical(),
-            ) {
-                val cat = activeCategory
-                if (cat != null && subCounts.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "细分类（${cat.name}）",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.textSecondary,
-                            modifier = Modifier.padding(horizontal = 2.dp),
-                        )
-                        WrapFlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalSpacing = 8.dp,
-                            verticalSpacing = 8.dp,
-                        ) {
-                            val allSubActive = state.selectedCategoryId == cat.id && state.selectedSubcategoryFilter == null
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(EverthingDimens.ChipRadius))
-                                    .background(if (allSubActive) palette.accent else palette.card)
-                                    .clickable {
-                                        onSelectCategoryFilter(cat.id, null)
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                            ) {
-                                Text(
-                                    text = "全部${cat.name}",
-                                    fontSize = 12.sp,
-                                    fontWeight = if (allSubActive) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (allSubActive) palette.onAccent else palette.textPrimary,
-                                )
-                            }
-                            subCounts.forEach { (sub, count) ->
-                                val active = state.selectedCategoryId == cat.id && state.selectedSubcategoryFilter == sub
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(EverthingDimens.ChipRadius))
-                                        .background(if (active) palette.accent else palette.card)
-                                        .clickable {
-                                            onSelectCategoryFilter(cat.id, sub)
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                                ) {
-                                    Text(
-                                        text = "$sub $count",
-                                        fontSize = 12.sp,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (active) palette.onAccent else palette.textPrimary,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Button(
-                onClick = { dismissAnd(onDismiss) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.accent,
-                    contentColor = palette.onAccent,
-                ),
-            ) {
-                Text(
-                    text = "查看 ${state.filteredItems.size} 件结果",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AssetSquareCard(
+internal fun AssetSquareCard(
     detail: ItemWithDetails,
     imageFile: File?,
     hasAttentionAlert: Boolean = false,
@@ -930,6 +407,17 @@ private fun AssetSquareCard(
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalEverthingPalette.current
+    if (palette.isVintage) {
+        VintageAssetStampCard(
+            detail = detail,
+            imageFile = imageFile,
+            hasAttentionAlert = hasAttentionAlert,
+            onClick = onClick,
+            onQuickCheckIn = onQuickCheckIn,
+            modifier = modifier,
+        )
+        return
+    }
     val isArchived = detail.status != ItemStatus.ACTIVE
     val alpha = if (isArchived) 0.72f else 1f
     val model: Any = if (imageFile != null) {
@@ -1115,6 +603,247 @@ private fun AssetSquareCard(
                                 suffixSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = palette.textPrimary.copy(alpha = alpha),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VintageAssetStampCard(
+    detail: ItemWithDetails,
+    imageFile: File?,
+    hasAttentionAlert: Boolean = false,
+    onClick: () -> Unit,
+    onQuickCheckIn: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalEverthingPalette.current
+    val isArchived = detail.status != ItemStatus.ACTIVE
+    val contentAlpha = if (isArchived) 0.72f else 1f
+    val model: Any = if (imageFile != null) {
+        imageFile
+    } else {
+        ItemIconCatalog.assetUriFor(detail.item.iconKey)
+    }
+    val bands = palette.stampBandColors
+    val bandColor = bands[((detail.item.id.toInt() and 0x7FFFFFFF) % bands.size)].copy(
+        alpha = if (isArchived) 0.88f else 1f,
+    )
+    val bandTextColor = Color(0xFFFAF6EC).copy(alpha = if (isArchived) 0.90f else 1f)
+    val interactionSource = remember { MutableInteractionSource() }
+    val progressText = if (detail.calcMode == CalcMode.BY_COUNT) {
+        "${detail.breakdown.useCount}次"
+    } else {
+        "${detail.breakdown.serviceDays}天"
+    }
+
+    Box(
+        modifier = modifier
+            .aspectRatio(0.86f)
+            .iosPressScale(interactionSource, pressedScale = 0.975f)
+            .vintageStampPaperSurface(
+                paperColor = palette.card,
+                edgeColor = palette.frameBorderInner,
+                isDark = palette.isDark,
+                toothRadius = 3.2.dp,
+                toothPitch = 10.5.dp,
+            )
+            .vintageStampInnerFrame(
+                bandColor = bandColor,
+                progressTextLength = progressText.length,
+                hasAttentionAlert = hasAttentionAlert,
+                inset = 11.dp,
+                notch = 6.dp,
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+    ) {
+        // Top-left days/count label nestled in the frame break
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 13.dp, top = 7.dp, end = 42.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            when {
+                detail.calcMode == CalcMode.BY_COUNT && detail.status == ItemStatus.ACTIVE -> {
+                    AnimatedContent(
+                        targetState = detail.breakdown.useCount,
+                        transitionSpec = {
+                            (slideInVertically(EverthingMotion.effectsTween(160)) { it / 2 } + fadeIn(EverthingMotion.effectsTween(140))) togetherWith
+                                (slideOutVertically(EverthingMotion.effectsTween(120)) { -it / 2 } + fadeOut(EverthingMotion.microTween()))
+                        },
+                        label = "stampUseCountTick",
+                    ) { count ->
+                        Text(
+                            text = "${count}次",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary,
+                            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                }
+                else -> {
+                    Text(
+                        text = progressText,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textSecondary,
+                        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                    )
+                }
+            }
+            if (hasAttentionAlert) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(palette.amber),
+                )
+            }
+        }
+
+        // Top-right +1 quick check-in button for active BY_COUNT items
+        if (detail.calcMode == CalcMode.BY_COUNT && detail.status == ItemStatus.ACTIVE) {
+            val plusInteraction = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 6.dp)
+                    .size(36.dp)
+                    .iosPressScale(plusInteraction, pressedScale = 0.86f)
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = plusInteraction,
+                        indication = null,
+                        onClick = onQuickCheckIn,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(palette.card)
+                        .border(0.9.dp, bandColor.copy(alpha = 0.7f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = IosIcons.Add,
+                        contentDescription = "使用+1",
+                        tint = bandColor,
+                        modifier = Modifier.size(13.dp),
+                    )
+                }
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 15.dp, end = 15.dp, top = 26.dp, bottom = 15.dp)
+                .semantics(mergeDescendants = true) {},
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center,
+            ) {
+                val isRealPhoto = imageFile != null
+                val vintageFilter = vintageImageColorFilter(palette)
+                if (isRealPhoto) {
+                    Box(
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(palette.secondaryContainer.copy(alpha = 0.4f))
+                            .border(0.6.dp, palette.hairline, RoundedCornerShape(10.dp)),
+                    ) {
+                        AsyncImage(
+                            model = model,
+                            contentDescription = null,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop,
+                            colorFilter = vintageFilter,
+                        )
+                    }
+                } else {
+                    AsyncImage(
+                        model = model,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .sizeIn(maxWidth = 70.dp, maxHeight = 70.dp)
+                            .fillMaxSize(),
+                        contentScale = ContentScale.Fit,
+                        colorFilter = vintageFilter,
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(4.dp))
+
+            Text(
+                text = detail.item.name,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.textPrimary.copy(alpha = contentAlpha),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+
+            Spacer(Modifier.height(6.dp))
+
+            // Vintage colored bottom price ribbon inside the stamp inner frame
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(27.dp)
+                    .background(bandColor),
+                contentAlignment = Alignment.Center,
+            ) {
+                when (detail.calcMode) {
+                    CalcMode.BY_DAY -> {
+                        MoneyText(
+                            amount = CostCalculator.formatYuanDoubleCompact(detail.breakdown.dailyCostCents),
+                            suffix = "/天",
+                            amountSize = 15.5.sp,
+                            symbolSize = 11.5.sp,
+                            suffixSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = bandTextColor,
+                            suffixColor = bandTextColor.copy(alpha = 0.88f),
+                        )
+                    }
+                    CalcMode.BY_COUNT -> {
+                        val unit = detail.breakdown.unitCostCents
+                        if (unit == null) {
+                            Text(
+                                text = "尚未使用",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = bandTextColor,
+                            )
+                        } else {
+                            MoneyText(
+                                amount = CostCalculator.formatYuanDoubleCompact(unit),
+                                suffix = "/次",
+                                amountSize = 15.5.sp,
+                                symbolSize = 11.5.sp,
+                                suffixSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = bandTextColor,
+                                suffixColor = bandTextColor.copy(alpha = 0.88f),
                             )
                         }
                     }

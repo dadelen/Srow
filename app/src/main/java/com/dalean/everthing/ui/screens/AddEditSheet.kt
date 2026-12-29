@@ -16,6 +16,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -41,6 +42,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -101,7 +103,9 @@ import com.dalean.everthing.ui.components.ItemThumbnail
 import com.dalean.everthing.ui.components.LocalIosSheetDismiss
 import com.dalean.everthing.ui.components.SpecTagChip
 import com.dalean.everthing.ui.components.ToastTone
+import com.dalean.everthing.ui.components.VintageStampShowcaseFrame
 import com.dalean.everthing.ui.components.WrapFlowRow
+import com.dalean.everthing.ui.components.vintagePaperBackground
 import com.dalean.everthing.ui.theme.EverthingDimens
 import com.dalean.everthing.ui.theme.EverthingMotion
 import com.dalean.everthing.ui.theme.LocalEverthingPalette
@@ -124,10 +128,12 @@ fun AddEditScreen(
     defaultCooldownDays: Int,
     editingAsset: ItemEntity? = null,
     editingWishlist: WishlistItemEntity? = null,
+    predecessorItem: ItemWithDetails? = null,
     pendingOcrUri: Uri? = null,
     resolveImage: (String?) -> File?,
     onImportImage: suspend (Uri) -> String?,
     onDiscardImportedImages: (List<String>) -> Unit = {},
+    onOpenBatchOcr: (List<Uri>) -> Unit = {},
     onAddCategory: (String, onCreated: (Long) -> Unit) -> Unit,
     onSaveAsset: (ItemEntity, ItemStatus?, Long) -> Unit,
     onSaveWishlist: (WishlistItemEntity) -> Unit,
@@ -157,9 +163,10 @@ fun AddEditScreen(
             else -> ""
         }
     }
-    val initialCategoryId = remember(editingAsset?.id, editingWishlist?.id) {
+    val initialCategoryId = remember(editingAsset?.id, editingWishlist?.id, predecessorItem?.item?.id) {
         editingAsset?.categoryId
             ?: editingWishlist?.categoryId
+            ?: predecessorItem?.item?.categoryId
             ?: 0L
     }
     val initialDateEpochDay = remember(editingAsset?.id, editingWishlist?.id) {
@@ -167,8 +174,9 @@ fun AddEditScreen(
             ?: editingWishlist?.createdDate
             ?: CostCalculator.todayEpochDay()
     }
-    val initialCalcMode = remember(editingAsset?.id) {
+    val initialCalcMode = remember(editingAsset?.id, predecessorItem?.item?.id) {
         editingAsset?.let { runCatching { CalcMode.valueOf(it.calcMode) }.getOrNull() }
+            ?: predecessorItem?.calcMode
             ?: CalcMode.BY_DAY
     }
     val initialCooldownText = remember(editingWishlist?.id) {
@@ -177,8 +185,8 @@ fun AddEditScreen(
     val initialImagePath = remember(editingAsset?.id, editingWishlist?.id) {
         editingAsset?.imagePath ?: editingWishlist?.imagePath
     }
-    val initialIconKey = remember(editingAsset?.id, editingWishlist?.id) {
-        ItemIconCatalog.resolveKeyOrNull(editingAsset?.iconKey ?: editingWishlist?.iconKey)
+    val initialIconKey = remember(editingAsset?.id, editingWishlist?.id, predecessorItem?.item?.id) {
+        ItemIconCatalog.resolveKeyOrNull(editingAsset?.iconKey ?: editingWishlist?.iconKey ?: predecessorItem?.item?.iconKey)
     }
     val initialNote = remember(editingAsset?.id, editingWishlist?.id) {
         editingAsset?.note ?: editingWishlist?.note ?: ""
@@ -186,10 +194,12 @@ fun AddEditScreen(
     val initialSpecTags = remember(editingAsset?.id, editingWishlist?.id) {
         SpecTagCodec.decode(editingAsset?.specTags ?: editingWishlist?.specTags)
     }
-    val initialReplacedItemId = remember(editingAsset?.id) { editingAsset?.replacedItemId }
+    val initialReplacedItemId = remember(editingAsset?.id, predecessorItem?.item?.id) {
+        editingAsset?.replacedItemId ?: predecessorItem?.item?.id
+    }
     val initialWarrantyMonths = remember(editingAsset?.id) { editingAsset?.warrantyMonths }
-    val initialSubcategory = remember(editingAsset?.id, editingWishlist?.id) {
-        editingAsset?.subcategory ?: editingWishlist?.subcategory
+    val initialSubcategory = remember(editingAsset?.id, editingWishlist?.id, predecessorItem?.item?.id) {
+        editingAsset?.subcategory ?: editingWishlist?.subcategory ?: predecessorItem?.item?.subcategory
     }
 
     var kind by remember { mutableStateOf(initialKind) }
@@ -204,13 +214,20 @@ fun AddEditScreen(
     var iconKey by remember { mutableStateOf(initialIconKey) }
     var note by remember { mutableStateOf(initialNote) }
     var specTags by remember { mutableStateOf(initialSpecTags) }
-    var replacedItemId by remember { mutableStateOf(initialReplacedItemId) }
+    var replacedItemId by remember(editingAsset?.id, predecessorItem?.item?.id) {
+        mutableStateOf(initialReplacedItemId)
+    }
     var warrantyMonths by remember { mutableStateOf(initialWarrantyMonths) }
     val selectedPrev = remember(replacedItemId, allItems) {
         replacedItemId?.let { id -> allItems.firstOrNull { it.item.id == id } }
     }
-    var markReplacedStatus by remember { mutableStateOf<ItemStatus?>(null) } // null = 保持在役
+    var markReplacedStatus by remember(editingAsset?.id, predecessorItem?.item?.id) {
+        mutableStateOf<ItemStatus?>(
+            if (predecessorItem != null && predecessorItem.status == ItemStatus.ACTIVE) ItemStatus.RETIRED else null
+        )
+    } // null = 保持在役
     var replacedResaleText by remember { mutableStateOf("") }
+    var dismissedAutoReplaceIds by remember { mutableStateOf(setOf<Long>()) }
     var nameManualEdited by remember(editingAsset?.id, editingWishlist?.id) { mutableStateOf(false) }
     var priceManualEdited by remember(editingAsset?.id, editingWishlist?.id) { mutableStateOf(false) }
     var dateManualEdited by remember(editingAsset?.id, editingWishlist?.id) { mutableStateOf(false) }
@@ -431,6 +448,14 @@ fun AddEditScreen(
         }
     }
 
+    val batchOcrPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onOpenBatchOcr(uris)
+        }
+    }
+
     fun submit() {
         if (isSubmitting) return
         val trimmedName = name.trim()
@@ -480,7 +505,7 @@ fun AddEditScreen(
         if (kind == EntryKind.ASSET) {
             val shouldUpdatePrev = selectedPrev != null &&
                 selectedPrev.status == ItemStatus.ACTIVE &&
-                replacedItemId != initialReplacedItemId &&
+                (replacedItemId != initialReplacedItemId || predecessorItem != null) &&
                 markReplacedStatus != null
             val prevResale = if (shouldUpdatePrev && markReplacedStatus == ItemStatus.SOLD) {
                 CostCalculator.parseYuanToCents(replacedResaleText) ?: 0L
@@ -537,7 +562,7 @@ fun AddEditScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
+            .vintagePaperBackground()
             .statusBarsPadding()
             .navigationBarsPadding()
             .then(if (!isExiting) Modifier.imePadding() else Modifier),
@@ -585,7 +610,14 @@ fun AddEditScreen(
                             .then(btnShadow)
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(palette.card),
+                            .background(palette.card)
+                            .then(
+                                if (palette.isVintage) {
+                                    Modifier.border(0.8.dp, palette.frameBorderOuter, CircleShape)
+                                } else {
+                                    Modifier
+                                }
+                            ),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
@@ -607,7 +639,13 @@ fun AddEditScreen(
                     )
                 } else {
                     Text(
-                        text = if (editingAsset != null) "编辑物品" else "编辑心愿",
+                        text = when {
+                            editingAsset != null -> "编辑物品"
+                            editingWishlist != null -> "编辑心愿"
+                            predecessorItem != null -> "换代升级"
+                            kind == EntryKind.ASSET -> "新增资产"
+                            else -> "新增心愿"
+                        },
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = palette.textPrimary,
@@ -653,23 +691,46 @@ fun AddEditScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                ItemThumbnail(
-                    imageFile = resolveImage(imagePath),
-                    iconKey = iconKey,
-                    size = 96.dp,
-                    cornerRadius = 22.dp,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(22.dp))
-                        .clickable { showIconPicker = true },
-                )
+                if (palette.isVintage) {
+                    VintageStampShowcaseFrame(
+                        size = 112.dp,
+                        ornate = false,
+                        accentColor = palette.frameBorderOuter,
+                        modifier = Modifier.clickable { showIconPicker = true },
+                    ) {
+                        ItemThumbnail(
+                            imageFile = resolveImage(imagePath),
+                            iconKey = iconKey,
+                            size = 78.dp,
+                            cornerRadius = 10.dp,
+                        )
+                    }
+                } else {
+                    ItemThumbnail(
+                        imageFile = resolveImage(imagePath),
+                        iconKey = iconKey,
+                        size = 96.dp,
+                        cornerRadius = 22.dp,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(22.dp))
+                            .clickable { showIconPicker = true },
+                    )
+                }
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val pillShape = if (palette.isVintage) RoundedCornerShape(6.dp) else CircleShape
+                    val pillBorder = if (palette.isVintage) {
+                        Modifier.border(0.8.dp, palette.frameBorderOuter, pillShape)
+                    } else {
+                        Modifier
+                    }
                     Box(
                         modifier = Modifier
-                            .clip(CircleShape)
+                            .clip(pillShape)
                             .background(palette.card)
+                            .then(pillBorder)
                             .clickable { showIconPicker = true }
                             .padding(horizontal = 14.dp, vertical = 6.dp),
                     ) {
@@ -683,8 +744,9 @@ fun AddEditScreen(
                     if (!isEditing) {
                         Row(
                             modifier = Modifier
-                                .clip(CircleShape)
+                                .clip(pillShape)
                                 .background(palette.card)
+                                .then(pillBorder)
                                 .clickable(enabled = !isOcrProcessing) {
                                     ocrPhotoLauncher.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -707,6 +769,35 @@ fun AddEditScreen(
                                 color = if (isOcrProcessing) palette.textTertiary else palette.textPrimary,
                                 modifier = Modifier.graphicsLayer { alpha = ocrPulseAlpha.value },
                             )
+                        }
+                        if (kind == EntryKind.ASSET) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(pillShape)
+                                    .background(palette.card)
+                                    .then(pillBorder)
+                                    .clickable(enabled = !isOcrProcessing) {
+                                        batchOcrPhotoLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                                    .padding(horizontal = 13.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(
+                                    imageVector = IosIcons.PhotoLibrary,
+                                    contentDescription = null,
+                                    tint = palette.textPrimary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = "批量识图",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.textPrimary,
+                                )
+                            }
                         }
                     }
                 }
@@ -756,7 +847,7 @@ fun AddEditScreen(
                                 pendingNameCandidates = emptyList()
                             },
                             singleLine = true,
-                            textStyle = TextStyle(
+                            textStyle = LocalTextStyle.current.copy(
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = palette.textPrimary,
@@ -858,7 +949,7 @@ fun AddEditScreen(
                                 },
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                textStyle = TextStyle(
+                                textStyle = LocalTextStyle.current.copy(
                                     fontSize = 22.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = palette.textPrimary,
@@ -963,6 +1054,14 @@ fun AddEditScreen(
                     enter = EverthingMotion.expandVertical(),
                     exit = EverthingMotion.shrinkVertical(),
                 ) {
+                    val autoSuggestPrev = remember(allItems, editingAsset?.id, subcategory, replacedItemId, dismissedAutoReplaceIds, isEditing) {
+                        if (isEditing || replacedItemId != null) null
+                        else LineageCalculator.findActiveAutoSuggestion(
+                            allItems = allItems,
+                            editingItemId = editingAsset?.id,
+                            subcategory = subcategory,
+                        )?.takeIf { it.item.id !in dismissedAutoReplaceIds }
+                    }
                     Column {
                         IosGroupedDivider()
                         IosValueRow(
@@ -971,9 +1070,88 @@ fun AddEditScreen(
                             valueColor = if (selectedPrev == null) palette.textTertiary else palette.textSecondary,
                             onClick = { showPredecessorPicker = true },
                         )
+                        AnimatedVisibility(
+                            visible = autoSuggestPrev != null,
+                            enter = EverthingMotion.expandVertical(),
+                            exit = EverthingMotion.shrinkVertical(),
+                        ) {
+                            autoSuggestPrev?.let { cand ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                        .padding(bottom = 12.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(palette.secondaryContainer)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "检测到在役「${cand.item.name}」，这是它的换代吗？",
+                                        fontSize = 12.sp,
+                                        color = palette.textPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(palette.accent)
+                                                .clickable {
+                                                    replacedItemId = cand.item.id
+                                                    markReplacedStatus = ItemStatus.RETIRED
+                                                }
+                                                .padding(horizontal = 11.dp, vertical = 5.dp),
+                                        ) {
+                                            Text(
+                                                text = "接替并退役",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = palette.onAccent,
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(palette.card)
+                                                .clickable {
+                                                    replacedItemId = cand.item.id
+                                                    markReplacedStatus = ItemStatus.SOLD
+                                                }
+                                                .padding(horizontal = 11.dp, vertical = 5.dp),
+                                        ) {
+                                            Text(
+                                                text = "接替并售出",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = palette.textPrimary,
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    dismissedAutoReplaceIds = dismissedAutoReplaceIds + cand.item.id
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                                        ) {
+                                            Text(
+                                                text = "忽略",
+                                                fontSize = 11.sp,
+                                                color = palette.textTertiary,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         val showPrevStatusPrompt = selectedPrev != null &&
                             selectedPrev.status == ItemStatus.ACTIVE &&
-                            replacedItemId != initialReplacedItemId
+                            (replacedItemId != initialReplacedItemId || predecessorItem != null)
                         AnimatedVisibility(
                             visible = showPrevStatusPrompt,
                             enter = EverthingMotion.expandVertical(),
@@ -1302,7 +1480,7 @@ private fun SpecTagsEditorSheet(
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { commitInput(input) }),
-                        textStyle = TextStyle(
+                        textStyle = LocalTextStyle.current.copy(
                             fontSize = 15.sp,
                             color = palette.textPrimary,
                         ),
@@ -1420,7 +1598,7 @@ internal fun PredecessorPickerSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "当前分类下没有可接替的旧物",
+                        text = "暂无可接替的旧物",
                         fontSize = 14.sp,
                         color = palette.textTertiary,
                     )
@@ -1454,7 +1632,7 @@ internal fun PredecessorPickerSheet(
                             value = query,
                             onValueChange = { query = it },
                             singleLine = true,
-                            textStyle = TextStyle(fontSize = 14.sp, color = palette.textPrimary),
+                            textStyle = LocalTextStyle.current.copy(fontSize = 14.sp, color = palette.textPrimary),
                             cursorBrush = SolidColor(palette.accent),
                             modifier = Modifier.fillMaxWidth(),
                         )

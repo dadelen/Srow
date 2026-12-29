@@ -3,6 +3,7 @@ package com.dalean.everthing.data.storage
 import android.content.Context
 import android.net.Uri
 import com.dalean.everthing.data.db.EverthingDao
+import com.dalean.everthing.data.model.AppSkin
 import com.dalean.everthing.data.model.CategoryEntity
 import com.dalean.everthing.data.model.ItemEntity
 import com.dalean.everthing.data.model.MaintenanceRecordEntity
@@ -27,6 +28,7 @@ import java.util.zip.ZipOutputStream
 @Serializable
 data class BackupSettings(
     val themeMode: String = ThemeMode.SYSTEM.name,
+    val appSkin: String? = null,
     val defaultCooldownDays: Int = 7,
     val remindersEnabled: Boolean = true,
 )
@@ -65,6 +67,7 @@ class BackupManager(
                 wishlistItems = dao.getAllWishlistItems(),
                 settings = BackupSettings(
                     themeMode = curSettings.themeMode.name,
+                    appSkin = curSettings.appSkin.name,
                     defaultCooldownDays = curSettings.defaultCooldownDays,
                     remindersEnabled = curSettings.remindersEnabled,
                 ),
@@ -142,10 +145,12 @@ class BackupManager(
                 payload.settings?.let { s ->
                     val themeMode = runCatching { ThemeMode.valueOf(s.themeMode) }
                         .getOrDefault(ThemeMode.SYSTEM)
+                    val appSkin = s.appSkin?.let { runCatching { AppSkin.valueOf(it) }.getOrNull() }
                     settingsStore.restoreSettings(
                         themeMode = themeMode,
                         defaultCooldownDays = s.defaultCooldownDays,
                         remindersEnabled = s.remindersEnabled,
+                        appSkin = appSkin,
                     )
                 }
 

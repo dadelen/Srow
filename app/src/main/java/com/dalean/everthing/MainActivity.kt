@@ -67,7 +67,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import com.dalean.everthing.data.model.AppSkin
 import com.dalean.everthing.data.model.ItemEntity
+import com.dalean.everthing.data.model.ItemWithDetails
 import com.dalean.everthing.data.model.ThemeMode
 import com.dalean.everthing.data.model.WishlistItemEntity
 import com.dalean.everthing.domain.CostCalculator
@@ -82,7 +84,9 @@ import com.dalean.everthing.ui.components.MainTab
 import com.dalean.everthing.ui.components.ToastTone
 import com.dalean.everthing.ui.components.showIosToast
 import com.dalean.everthing.ui.screens.AddEditScreen
+import com.dalean.everthing.ui.screens.AssetSearchScreen
 import com.dalean.everthing.ui.screens.AssetsScreen
+import com.dalean.everthing.ui.screens.BatchOcrScreen
 import com.dalean.everthing.ui.screens.EntryKind
 import com.dalean.everthing.ui.screens.ItemDetailScreen
 import com.dalean.everthing.ui.screens.SettingsScreen
@@ -99,14 +103,17 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 private sealed interface OverlayRoute {
+    data object AssetSearch : OverlayRoute
     data class ItemDetail(val itemId: Long) : OverlayRoute
     data class AddEdit(
         val initialKind: EntryKind,
         val allowSwitchKind: Boolean,
         val editingAsset: ItemEntity? = null,
         val editingWishlist: WishlistItemEntity? = null,
+        val predecessorItem: ItemWithDetails? = null,
         val pendingOcrUri: Uri? = null,
     ) : OverlayRoute
+    data class BatchOcr(val uris: List<Uri>) : OverlayRoute
 }
 
 private data class OverlayEntry(
@@ -125,6 +132,7 @@ private class OverlayLayerState(
 class MainActivity : ComponentActivity() {
 
     private val sharedImageUri = MutableStateFlow<Uri?>(null)
+    private val sharedMultipleImageUris = MutableStateFlow<List<Uri>?>(null)
     private val pendingOpenItemId = MutableStateFlow<Long?>(null)
 
     private val viewModel: MainViewModel by viewModels {
@@ -140,17 +148,21 @@ class MainActivity : ComponentActivity() {
         setContent {
             val state by viewModel.uiState.collectAsStateWithLifecycle()
             val incomingImageUri by sharedImageUri.collectAsStateWithLifecycle()
+            val incomingMultipleUris by sharedMultipleImageUris.collectAsStateWithLifecycle()
             val incomingItemId by pendingOpenItemId.collectAsStateWithLifecycle()
             val isDark = when (state.settings.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.LIGHT -> false
                 ThemeMode.DARK -> true
             }
+            val appSkin = state.settings.appSkin
 
-            LaunchedEffect(isDark) {
-                window.decorView.setBackgroundColor(
-                    if (isDark) android.graphics.Color.BLACK else 0xFFF2F2F7.toInt()
-                )
+            LaunchedEffect(isDark, appSkin) {
+                val bgColor = when (appSkin) {
+                    AppSkin.DEFAULT -> if (isDark) android.graphics.Color.BLACK else 0xFFF2F2F7.toInt()
+                    AppSkin.VINTAGE_STAMP -> if (isDark) 0xFF1A1613.toInt() else 0xFFF3ECE0.toInt()
+                }
+                window.decorView.setBackgroundColor(bgColor)
                 enableEdgeToEdge(
                     statusBarStyle = if (isDark) {
                         SystemBarStyle.dark(Color.Transparent.toArgb())
@@ -180,11 +192,16 @@ class MainActivity : ComponentActivity() {
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
 
-            EverthingTheme(themeMode = state.settings.themeMode) {
+            EverthingTheme(
+                themeMode = state.settings.themeMode,
+                appSkin = appSkin,
+            ) {
                 EverthingAppRoot(
                     viewModel = viewModel,
                     sharedImageUri = incomingImageUri,
                     onConsumeSharedImage = { sharedImageUri.value = null },
+                    sharedMultipleImageUris = incomingMultipleUris,
+                    onConsumeSharedMultipleImages = { sharedMultipleImageUris.value = null },
                     pendingOpenItemId = incomingItemId,
                     onConsumeOpenItemId = { pendingOpenItemId.value = null },
                 )
@@ -204,16 +221,32 @@ class MainActivity : ComponentActivity() {
             pendingOpenItemId.value = openItemId
             return
         }
-        if (intent?.action != Intent.ACTION_SEND) return
-        if (intent.type?.startsWith("image/") != true) return
-        val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-        } else {
-            @Suppress("DEPRECATION")
-            intent.getParcelableExtra(Intent.EXTRA_STREAM)
-        }
-        if (uri != null) {
-            sharedImageUri.value = uri
+        if (intent?.type?.startsWith("image/") != true) return
+        when (intent.action) {
+            Intent.ACTION_SEND -> {
+                val uri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                if (uri != null) {
+                    sharedImageUri.value = uri
+                }
+            }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val uris: List<Uri> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
+                }
+                if (uris.size == 1) {
+                    sharedImageUri.value = uris.first()
+                } else if (uris.size > 1) {
+                    sharedMultipleImageUris.value = uris.take(10)
+                }
+            }
         }
     }
 }
@@ -223,6 +256,8 @@ private fun EverthingAppRoot(
     viewModel: MainViewModel,
     sharedImageUri: Uri?,
     onConsumeSharedImage: () -> Unit,
+    sharedMultipleImageUris: List<Uri>?,
+    onConsumeSharedMultipleImages: () -> Unit,
     pendingOpenItemId: Long?,
     onConsumeOpenItemId: () -> Unit,
 ) {
@@ -257,7 +292,7 @@ private fun EverthingAppRoot(
     fun popLayer(layer: OverlayLayerState, onFinished: (() -> Unit)? = null) {
         if (layer.isExiting) return
         layer.isExiting = true
-        val isModal = layer.entry.route is OverlayRoute.AddEdit
+        val isModal = layer.entry.route is OverlayRoute.AddEdit || layer.entry.route is OverlayRoute.BatchOcr
         val duration = if (isModal) EverthingMotion.DURATION_MODAL_EXIT else EverthingMotion.DURATION_PAGE_EXIT
         val easing = if (isModal) EverthingMotion.IosEase else EverthingMotion.PageEase
         scope.launch {
@@ -291,7 +326,7 @@ private fun EverthingAppRoot(
         val entry = OverlayEntry(id = nextOverlayId++, route = route)
         val layer = OverlayLayerState(entry = entry, anim = Animatable(0f))
         layers.add(layer)
-        val isModal = route is OverlayRoute.AddEdit
+        val isModal = route is OverlayRoute.AddEdit || route is OverlayRoute.BatchOcr
         val duration = if (isModal) EverthingMotion.DURATION_MODAL_ENTER else EverthingMotion.DURATION_PAGE_ENTER
         val easing = if (isModal) EverthingMotion.IosEase else EverthingMotion.PageEase
         scope.launch {
@@ -358,6 +393,13 @@ private fun EverthingAppRoot(
                     pendingOcrUri = sharedImageUri,
                 )
             )
+        }
+    }
+
+    LaunchedEffect(sharedMultipleImageUris) {
+        if (!sharedMultipleImageUris.isNullOrEmpty()) {
+            onConsumeSharedMultipleImages()
+            pushRoute(OverlayRoute.BatchOcr(sharedMultipleImageUris))
         }
     }
 
@@ -458,7 +500,7 @@ private fun EverthingAppRoot(
                     val upper = firstOverlay
                     if (!covered && upper != null) {
                         val p = effectiveProgress(upper)
-                        if (upper.entry.route is OverlayRoute.AddEdit) {
+                        if (upper.entry.route is OverlayRoute.AddEdit || upper.entry.route is OverlayRoute.BatchOcr) {
                             val s = 1f - 0.055f * p
                             scaleX = s
                             scaleY = s
@@ -501,10 +543,9 @@ private fun EverthingAppRoot(
                             gridState = assetsGridState,
                             resolveImage = viewModel::resolveImageFile,
                             onToggleStatus = viewModel::toggleStatusFilter,
-                            onSelectCategoryFilter = viewModel::setCategoryFilter,
-                            onUpdateSearchQuery = viewModel::setAssetSearchQuery,
-                            onClearFilters = viewModel::clearAssetFilters,
-                            onSelectSort = viewModel::setSortOption,
+                            onOpenSearch = {
+                                pushRoute(OverlayRoute.AssetSearch)
+                            },
                             onItemClick = { detail ->
                                 pushRoute(OverlayRoute.ItemDetail(detail.item.id))
                             },
@@ -616,6 +657,22 @@ private fun EverthingAppRoot(
                             onItemClick = { detail ->
                                 pushRoute(OverlayRoute.ItemDetail(detail.item.id))
                             },
+                            onLinkLineageSuggestion = { suggestion ->
+                                Haptics.success(view)
+                                viewModel.linkItemsAsLineage(
+                                    orderedItemIds = suggestion.items.map { it.item.id },
+                                    retireActivePredecessors = true,
+                                ) {
+                                    trendsExpandedChains = trendsExpandedChains + suggestion.items.first().item.id
+                                    scope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        snackbarHostState.showIosToast(
+                                            "已串联「${suggestion.displayTitle}」${suggestion.items.size} 代换代链",
+                                            ToastTone.SUCCESS,
+                                        )
+                                    }
+                                }
+                            },
                         )
 
                         MainTab.SETTINGS -> SettingsScreen(
@@ -623,6 +680,7 @@ private fun EverthingAppRoot(
                             bottomPadding = listBottomPadding,
                             listState = settingsListState,
                             onSetThemeMode = viewModel::setThemeMode,
+                            onSetAppSkin = viewModel::setAppSkin,
                             onSetCooldownDays = viewModel::setDefaultCooldownDays,
                             onSetRemindersEnabled = viewModel::setRemindersEnabled,
                             onSetDailyCostTierFilterEnabled = viewModel::setDailyCostTierFilterEnabled,
@@ -714,7 +772,7 @@ private fun EverthingAppRoot(
                     .drawBehind {
                         val upper = firstOverlay ?: return@drawBehind
                         val p = effectiveProgress(upper)
-                        val maxAlpha = if (upper.entry.route is OverlayRoute.AddEdit) 0.20f else 0.12f
+                        val maxAlpha = if (upper.entry.route is OverlayRoute.AddEdit || upper.entry.route is OverlayRoute.BatchOcr) 0.20f else 0.12f
                         if (p > 0.001f) {
                             drawRect(Color.Black.copy(alpha = maxAlpha * p))
                         }
@@ -727,7 +785,7 @@ private fun EverthingAppRoot(
             key(layer.entry.id) {
                 val upper = layers.getOrNull(index + 1)
                 val route = layer.entry.route
-                val isAddEdit = route is OverlayRoute.AddEdit
+                val isAddEdit = route is OverlayRoute.AddEdit || route is OverlayRoute.BatchOcr
 
                 Box(
                     modifier = Modifier
@@ -749,7 +807,7 @@ private fun EverthingAppRoot(
                             }
                             if (upper != null) {
                                 val upperP = effectiveProgress(upper)
-                                if (upper.entry.route is OverlayRoute.AddEdit) {
+                                if (upper.entry.route is OverlayRoute.AddEdit || upper.entry.route is OverlayRoute.BatchOcr) {
                                     val s = 1f - 0.055f * upperP
                                     scaleX = s
                                     scaleY = s
@@ -791,6 +849,33 @@ private fun EverthingAppRoot(
                             .pointerInput(Unit) {},
                     ) {
                         when (route) {
+                            OverlayRoute.AssetSearch -> {
+                                AssetSearchScreen(
+                                    state = state,
+                                    resolveImage = viewModel::resolveImageFile,
+                                    onBack = { popLayer(layer) },
+                                    onItemClick = { detail ->
+                                        pushRoute(OverlayRoute.ItemDetail(detail.item.id))
+                                    },
+                                    onQuickCheckIn = { detail ->
+                                        Haptics.click(view)
+                                        viewModel.addUsageLog(detail.item.id) { insertedId ->
+                                            scope.launch {
+                                                snackbarHostState.currentSnackbarData?.dismiss()
+                                                val res = snackbarHostState.showIosToast(
+                                                    message = "已记录「${detail.item.name}」+1",
+                                                    tone = ToastTone.SUCCESS,
+                                                    actionLabel = "撤销",
+                                                )
+                                                if (res == SnackbarResult.ActionPerformed) {
+                                                    viewModel.deleteUsageLog(insertedId)
+                                                }
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+
                             is OverlayRoute.ItemDetail -> {
                                 val detail = state.allItems.firstOrNull { it.item.id == route.itemId }
                                 if (detail == null) {
@@ -806,6 +891,15 @@ private fun EverthingAppRoot(
                                         lineageChain = LineageCalculator.findChainForItem(detail.item.id, state.lineageChains),
                                         onOpenItem = { targetId ->
                                             pushRoute(OverlayRoute.ItemDetail(targetId))
+                                        },
+                                        onUpgradeItem = {
+                                            pushRoute(
+                                                OverlayRoute.AddEdit(
+                                                    initialKind = EntryKind.ASSET,
+                                                    allowSwitchKind = false,
+                                                    predecessorItem = detail,
+                                                )
+                                            )
                                         },
                                         onBack = { popLayer(layer) },
                                         onEditItem = {
@@ -868,10 +962,15 @@ private fun EverthingAppRoot(
                                     defaultCooldownDays = state.settings.defaultCooldownDays,
                                     editingAsset = route.editingAsset,
                                     editingWishlist = route.editingWishlist,
+                                    predecessorItem = route.predecessorItem,
                                     pendingOcrUri = route.pendingOcrUri,
                                     resolveImage = viewModel::resolveImageFile,
                                     onImportImage = viewModel::importImageFromUri,
                                     onDiscardImportedImages = viewModel::discardUnreferencedImages,
+                                    onOpenBatchOcr = { uris ->
+                                        popLayer(layer)
+                                        pushRoute(OverlayRoute.BatchOcr(uris))
+                                    },
                                     onAddCategory = { name, onCreated ->
                                         viewModel.addCategory(name, "") { res ->
                                             res.onSuccess(onCreated).onFailure { err ->
@@ -925,6 +1024,46 @@ private fun EverthingAppRoot(
                                     },
                                 )
                             }
+
+                            is OverlayRoute.BatchOcr -> {
+                                BatchOcrScreen(
+                                    uris = route.uris,
+                                    categories = state.categories,
+                                    onAddCategory = { name, onCreated ->
+                                        viewModel.addCategory(name, "") { res ->
+                                            res.onSuccess(onCreated).onFailure { err ->
+                                                scope.launch {
+                                                    snackbarHostState.showIosToast(
+                                                        err.message ?: "添加失败",
+                                                        ToastTone.ERROR,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    },
+                                    onSaveAsset = { item ->
+                                        viewModel.saveItem(item)
+                                    },
+                                    onClose = {
+                                        selectedTab = MainTab.ASSETS
+                                        clearOverlays()
+                                    },
+                                    isExiting = layer.isExiting,
+                                    onShowMessage = { msg, tone ->
+                                        scope.launch {
+                                            snackbarHostState.currentSnackbarData?.dismiss()
+                                            snackbarHostState.showIosToast(msg, tone)
+                                        }
+                                    },
+                                    onRegisterBackGuard = { guard ->
+                                        if (guard != null) {
+                                            backGuards[layer.entry.id] = guard
+                                        } else {
+                                            backGuards.remove(layer.entry.id)
+                                        }
+                                    },
+                                )
+                            }
                         }
 
                         // Independent scrim over this layer when another overlay covers it
@@ -934,7 +1073,7 @@ private fun EverthingAppRoot(
                                 .drawBehind {
                                     if (upper == null) return@drawBehind
                                     val upperP = effectiveProgress(upper)
-                                    val maxAlpha = if (upper.entry.route is OverlayRoute.AddEdit) 0.20f else 0.12f
+                                    val maxAlpha = if (upper.entry.route is OverlayRoute.AddEdit || upper.entry.route is OverlayRoute.BatchOcr) 0.20f else 0.12f
                                     if (upperP > 0.001f) {
                                         drawRect(Color.Black.copy(alpha = maxAlpha * upperP))
                                     }

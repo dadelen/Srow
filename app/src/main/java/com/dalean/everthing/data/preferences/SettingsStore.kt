@@ -8,7 +8,9 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.dalean.everthing.data.model.AppSkin
 import com.dalean.everthing.data.model.ThemeMode
+import com.dalean.everthing.widget.WidgetUpdater
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -17,6 +19,7 @@ private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(na
 
 data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val appSkin: AppSkin = AppSkin.DEFAULT,
     val defaultCooldownDays: Int = 7,
     val remindersEnabled: Boolean = true,
     val dailyCostTierFilterEnabled: Boolean = true,
@@ -26,6 +29,7 @@ class SettingsStore(private val context: Context) {
 
     private object Keys {
         val THEME_MODE = stringPreferencesKey("theme_mode")
+        val APP_SKIN = stringPreferencesKey("app_skin")
         val DEFAULT_COOLDOWN_DAYS = intPreferencesKey("default_cooldown_days")
         val SEEDED_CATEGORY_VERSION = intPreferencesKey("seeded_category_version")
         val REMINDERS_ENABLED = booleanPreferencesKey("reminders_enabled")
@@ -35,8 +39,11 @@ class SettingsStore(private val context: Context) {
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
         val themeName = prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name
         val themeMode = runCatching { ThemeMode.valueOf(themeName) }.getOrDefault(ThemeMode.SYSTEM)
+        val skinName = prefs[Keys.APP_SKIN] ?: AppSkin.DEFAULT.name
+        val appSkin = runCatching { AppSkin.valueOf(skinName) }.getOrDefault(AppSkin.DEFAULT)
         UserSettings(
             themeMode = themeMode,
+            appSkin = appSkin,
             defaultCooldownDays = (prefs[Keys.DEFAULT_COOLDOWN_DAYS] ?: 7).coerceAtLeast(1),
             remindersEnabled = prefs[Keys.REMINDERS_ENABLED] ?: true,
             dailyCostTierFilterEnabled = prefs[Keys.DAILY_COST_TIER_FILTER_ENABLED] ?: true,
@@ -45,6 +52,12 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setThemeMode(mode: ThemeMode) {
         context.dataStore.edit { it[Keys.THEME_MODE] = mode.name }
+        WidgetUpdater.refreshAllAsync(context)
+    }
+
+    suspend fun setAppSkin(skin: AppSkin) {
+        context.dataStore.edit { it[Keys.APP_SKIN] = skin.name }
+        WidgetUpdater.refreshAllAsync(context)
     }
 
     suspend fun setDefaultCooldownDays(days: Int) {
@@ -63,12 +76,17 @@ class SettingsStore(private val context: Context) {
         themeMode: ThemeMode,
         defaultCooldownDays: Int,
         remindersEnabled: Boolean,
+        appSkin: AppSkin? = null,
     ) {
         context.dataStore.edit { prefs ->
             prefs[Keys.THEME_MODE] = themeMode.name
+            if (appSkin != null) {
+                prefs[Keys.APP_SKIN] = appSkin.name
+            }
             prefs[Keys.DEFAULT_COOLDOWN_DAYS] = defaultCooldownDays.coerceIn(1, 365)
             prefs[Keys.REMINDERS_ENABLED] = remindersEnabled
         }
+        WidgetUpdater.refreshAllAsync(context)
     }
 
     suspend fun getSeededCategoryVersion(): Int {

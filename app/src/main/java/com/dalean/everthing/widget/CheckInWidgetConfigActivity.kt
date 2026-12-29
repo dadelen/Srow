@@ -44,6 +44,7 @@ import com.dalean.everthing.ui.components.EmptyPlaceholder
 import com.dalean.everthing.ui.components.IosCard
 import com.dalean.everthing.ui.components.IosGroupedDivider
 import com.dalean.everthing.ui.components.ItemThumbnail
+import com.dalean.everthing.ui.components.vintagePaperBackground
 import com.dalean.everthing.ui.theme.EverthingDimens
 import com.dalean.everthing.ui.theme.EverthingTheme
 import com.dalean.everthing.ui.theme.LocalEverthingPalette
@@ -86,12 +87,15 @@ class CheckInWidgetConfigActivity : ComponentActivity() {
                 loaded = true
             }
 
-            EverthingTheme(themeMode = settings.themeMode) {
+            EverthingTheme(
+                themeMode = settings.themeMode,
+                appSkin = settings.appSkin,
+            ) {
                 val palette = LocalEverthingPalette.current
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(palette.background)
+                        .vintagePaperBackground()
                         .statusBarsPadding()
                         .navigationBarsPadding()
                         .padding(horizontal = EverthingDimens.ScreenHorizontalPadding),

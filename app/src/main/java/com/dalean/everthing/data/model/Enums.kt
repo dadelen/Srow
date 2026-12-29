@@ -23,6 +23,11 @@ enum class ThemeMode(val label: String) {
     DARK("深色"),
 }
 
+enum class AppSkin(val label: String) {
+    DEFAULT("默认极简"),
+    VINTAGE_STAMP("复古邮票"),
+}
+
 enum class ItemSortOption(val label: String) {
     UNIT_COST_DESC("单位成本从高到低"),
     UNIT_COST_ASC("单位成本从低到高"),

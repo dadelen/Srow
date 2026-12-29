@@ -73,6 +73,7 @@ import com.dalean.everthing.data.model.CategorySpend
 import com.dalean.everthing.data.model.ItemStatus
 import com.dalean.everthing.data.model.ItemWithDetails
 import com.dalean.everthing.data.model.LineageChain
+import com.dalean.everthing.data.model.LineageSuggestion
 import com.dalean.everthing.data.model.MonthlySpend
 import com.dalean.everthing.domain.CostCalculator
 import com.dalean.everthing.ui.MainUiState
@@ -80,6 +81,7 @@ import com.dalean.everthing.ui.components.IosCard
 import com.dalean.everthing.ui.components.IosIcons
 import com.dalean.everthing.ui.components.IosSlidingSegmentedControl
 import com.dalean.everthing.ui.components.MoneyText
+import com.dalean.everthing.ui.components.vintagePaperBackground
 import com.dalean.everthing.ui.theme.EverthingDimens
 import com.dalean.everthing.ui.theme.EverthingMotion
 import com.dalean.everthing.ui.theme.LocalEverthingPalette
@@ -95,6 +97,7 @@ fun TrendsScreen(
     onToggleChainRoot: ((Long) -> Unit)? = null,
     hasPlayedChartEntry: Boolean = false,
     onChartEntryPlayed: () -> Unit = {},
+    onLinkLineageSuggestion: (LineageSuggestion) -> Unit = {},
 ) {
     val palette = LocalEverthingPalette.current
     var chartTab by remember { mutableIntStateOf(0) } // 0 = 月度, 1 = 分类
@@ -116,7 +119,7 @@ fun TrendsScreen(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background),
+            .vintagePaperBackground(),
         contentPadding = PaddingValues(
             start = EverthingDimens.ScreenHorizontalPadding,
             end = EverthingDimens.ScreenHorizontalPadding,
@@ -280,8 +283,8 @@ fun TrendsScreen(
             }
         }
 
-        // Lineage Ledger Card (only shown when at least one >= 2 gen chain exists)
-        if (state.lineageChains.isNotEmpty()) {
+        // Lineage Ledger Card (shown when >= 2 gen chains or auto-detected suggestions exist)
+        if (state.lineageChains.isNotEmpty() || state.lineageSuggestions.isNotEmpty()) {
             item(key = "lineage_ledger") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -297,35 +300,108 @@ fun TrendsScreen(
                             fontWeight = FontWeight.Medium,
                             color = palette.textSecondary,
                         )
+                        if (state.lineageSuggestions.isNotEmpty()) {
+                            Text(
+                                text = "${state.lineageSuggestions.size} 组可串联",
+                                fontSize = 12.sp,
+                                color = palette.signal,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                            )
+                        }
                     }
-                    IosCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = EverthingDimens.ItemCardRadius,
-                        contentPadding = PaddingValues(16.dp),
-                    ) {
-                        state.lineageChains.forEachIndexed { idx, chain ->
-                            if (idx > 0) {
-                                Spacer(Modifier.height(8.dp))
-                                HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
-                                Spacer(Modifier.height(8.dp))
-                            }
-                            val isExpanded = chain.rootId in activeExpandedRoots
-                            LineageLedgerBlock(
-                                chain = chain,
-                                isExpanded = isExpanded,
-                                onToggleExpand = {
-                                    if (onToggleChainRoot != null) {
-                                        onToggleChainRoot(chain.rootId)
-                                    } else {
-                                        localExpandedRoots = if (isExpanded) {
-                                            localExpandedRoots - chain.rootId
+                    if (state.lineageChains.isNotEmpty()) {
+                        IosCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = EverthingDimens.ItemCardRadius,
+                            contentPadding = PaddingValues(16.dp),
+                        ) {
+                            state.lineageChains.forEachIndexed { idx, chain ->
+                                if (idx > 0) {
+                                    Spacer(Modifier.height(8.dp))
+                                    HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
+                                    Spacer(Modifier.height(8.dp))
+                                }
+                                val isExpanded = chain.rootId in activeExpandedRoots
+                                LineageLedgerBlock(
+                                    chain = chain,
+                                    isExpanded = isExpanded,
+                                    onToggleExpand = {
+                                        if (onToggleChainRoot != null) {
+                                            onToggleChainRoot(chain.rootId)
                                         } else {
-                                            localExpandedRoots + chain.rootId
+                                            localExpandedRoots = if (isExpanded) {
+                                                localExpandedRoots - chain.rootId
+                                            } else {
+                                                localExpandedRoots + chain.rootId
+                                            }
+                                        }
+                                    },
+                                    onItemClick = onItemClick,
+                                )
+                            }
+                        }
+                    }
+                    if (state.lineageSuggestions.isNotEmpty()) {
+                        IosCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = EverthingDimens.ItemCardRadius,
+                            contentPadding = PaddingValues(16.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                Text(
+                                    text = "疑似同品类换代",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.textSecondary,
+                                )
+                                state.lineageSuggestions.forEachIndexed { idx, suggestion ->
+                                    if (idx > 0) {
+                                        HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(end = 12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Text(
+                                                text = "${suggestion.displayTitle} · ${suggestion.items.size} 代",
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = palette.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = suggestion.items.joinToString(" → ") { it.item.name },
+                                                fontSize = 12.sp,
+                                                color = palette.textSecondary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(palette.accent)
+                                                .clickable { onLinkLineageSuggestion(suggestion) }
+                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        ) {
+                                            Text(
+                                                text = "一键串联",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = palette.onAccent,
+                                            )
                                         }
                                     }
-                                },
-                                onItemClick = onItemClick,
-                            )
+                                }
+                            }
                         }
                     }
                 }

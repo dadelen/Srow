@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dalean.everthing.data.model.AppSkin
 import com.dalean.everthing.data.model.CategoryEntity
 import com.dalean.everthing.data.model.ThemeMode
 import com.dalean.everthing.ui.MainUiState
@@ -89,6 +90,7 @@ import com.dalean.everthing.ui.components.IosValueRow
 import com.dalean.everthing.ui.components.LocalIosSheetDismiss
 import com.dalean.everthing.ui.components.SegmentedItem
 import com.dalean.everthing.ui.components.ToastTone
+import com.dalean.everthing.ui.components.vintagePaperBackground
 import com.dalean.everthing.ui.theme.EverthingDimens
 import com.dalean.everthing.ui.theme.EverthingMotion
 import com.dalean.everthing.ui.theme.LocalEverthingPalette
@@ -105,6 +107,7 @@ fun SettingsScreen(
     state: MainUiState,
     bottomPadding: Dp,
     onSetThemeMode: (ThemeMode) -> Unit,
+    onSetAppSkin: (AppSkin) -> Unit = {},
     onSetCooldownDays: (Int) -> Unit,
     onSetRemindersEnabled: (Boolean) -> Unit,
     onSetDailyCostTierFilterEnabled: (Boolean) -> Unit,
@@ -230,7 +233,7 @@ fun SettingsScreen(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background),
+            .vintagePaperBackground(),
         contentPadding = PaddingValues(
             start = EverthingDimens.ScreenHorizontalPadding,
             end = EverthingDimens.ScreenHorizontalPadding,
@@ -265,6 +268,17 @@ fun SettingsScreen(
                         selectedIndex = modes.indexOf(state.settings.themeMode).coerceAtLeast(0),
                         onSelect = { idx -> onSetThemeMode(modes[idx]) },
                         height = 42.dp,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    val skins = AppSkin.entries
+                    val skinItems = remember {
+                        skins.map { skin -> SegmentedItem(label = skin.label) }
+                    }
+                    IosSlidingSegmentedControl(
+                        segmentedItems = skinItems,
+                        selectedIndex = skins.indexOf(state.settings.appSkin).coerceAtLeast(0),
+                        onSelect = { idx -> onSetAppSkin(skins[idx]) },
+                        height = 40.dp,
                     )
                 }
             }
@@ -1077,74 +1091,117 @@ private fun UpdateReleaseSheet(
 ) {
     val palette = LocalEverthingPalette.current
     val sizeText = remember(release.apkSizeBytes) { GitHubUpdater.formatSize(release.apkSizeBytes) }
+    val isReadyToInstall = downloadedFile != null && downloadedFile.exists()
 
-    IosModalSheet(onDismissRequest = onDismiss) {
+    IosModalSheet(
+        onDismissRequest = onDismiss,
+        containerColor = palette.background,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "发现新版本 v${release.versionName}",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textPrimary,
-                )
-                val subtitle = buildString {
-                    append(release.title)
-                    if (sizeText.isNotEmpty()) {
-                        append(" · ")
-                        append(sizeText)
-                    }
-                }
-                Text(
-                    text = subtitle,
-                    fontSize = 13.sp,
-                    color = palette.textSecondary,
-                )
-            }
-
-            if (release.notes.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 220.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(palette.secondaryContainer)
-                        .verticalScroll(rememberScrollState())
-                        .padding(14.dp),
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = release.notes,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
+                        text = "发现新版本",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = palette.textPrimary,
+                    )
+                    Text(
+                        text = "v${release.versionName}",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.green,
+                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(palette.greenTint)
+                            .padding(horizontal = 8.dp, vertical = 3.dp),
+                    )
+                }
+                val subtitle = buildString {
+                    if (release.title.isNotBlank() && release.title != "v${release.versionName}" && release.title != release.versionName) {
+                        append(release.title)
+                    }
+                    if (sizeText.isNotEmpty()) {
+                        if (isNotEmpty()) append(" · ")
+                        append("安装包 $sizeText")
+                    }
+                }
+                if (subtitle.isNotEmpty()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 13.sp,
+                        color = palette.textSecondary,
+                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                     )
                 }
             }
 
+            if (release.notes.isNotBlank()) {
+                IosCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = EverthingDimens.SheetCardRadius,
+                    contentPadding = PaddingValues(16.dp),
+                ) {
+                    Text(
+                        text = "更新内容",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textSecondary,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 220.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(
+                            text = release.notes,
+                            fontSize = 13.sp,
+                            lineHeight = 20.sp,
+                            color = palette.textPrimary,
+                        )
+                    }
+                }
+            }
+
             if (downloading) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                IosCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = EverthingDimens.SheetCardRadius,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "正在从 GitHub 下载安装包...",
+                            text = "正在下载安装包...",
                             fontSize = 13.sp,
                             color = palette.textSecondary,
                         )
                         Text(
                             text = "${(progress * 100).toInt()}%",
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontWeight = FontWeight.SemiBold,
                             color = palette.textPrimary,
+                            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
                         )
                     }
+                    Spacer(Modifier.height(10.dp))
                     LinearProgressIndicator(
                         progress = { progress },
                         modifier = Modifier
@@ -1153,6 +1210,7 @@ private fun UpdateReleaseSheet(
                             .clip(CircleShape),
                         color = palette.accent,
                         trackColor = palette.secondaryContainer,
+                        drawStopIndicator = {},
                     )
                 }
             }
@@ -1172,11 +1230,16 @@ private fun UpdateReleaseSheet(
                         ),
                     ) {
                         val buttonText = when {
-                            downloading -> "下载中..."
-                            downloadedFile != null && downloadedFile.exists() -> "立即安装"
+                            downloading -> "下载中 ${(progress * 100).toInt()}%"
+                            isReadyToInstall -> "立即安装"
                             else -> "下载并安装"
                         }
-                        Text(buttonText, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = buttonText,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                        )
                     }
                 }
                 TextButton(
@@ -1184,8 +1247,9 @@ private fun UpdateReleaseSheet(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = "在浏览器中打开 Release 页面",
+                        text = "在浏览器中查看",
                         fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
                         color = palette.textSecondary,
                     )
                 }

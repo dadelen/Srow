@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -221,7 +222,7 @@ fun GroupedIconPickerSheet(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         singleLine = true,
-                        textStyle = TextStyle(
+                        textStyle = LocalTextStyle.current.copy(
                             fontSize = 14.sp,
                             color = palette.textPrimary,
                         ),
@@ -355,6 +356,7 @@ fun GroupedIconPickerSheet(
                                 contentDescription = spec.label,
                                 modifier = Modifier.size(56.dp),
                                 contentScale = ContentScale.Fit,
+                                colorFilter = vintageImageColorFilter(palette),
                             )
                         }
                     }

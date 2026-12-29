@@ -89,6 +89,9 @@ import com.dalean.everthing.ui.components.SpecTagChip
 import com.dalean.everthing.ui.components.WrapFlowRow
 import com.dalean.everthing.ui.components.MoneyText
 import com.dalean.everthing.ui.components.StatusPillBadge
+import com.dalean.everthing.ui.components.VintagePostmarkWatermark
+import com.dalean.everthing.ui.components.VintageStampShowcaseFrame
+import com.dalean.everthing.ui.components.vintagePaperBackground
 import com.dalean.everthing.ui.theme.EverthingDimens
 import com.dalean.everthing.ui.theme.EverthingMotion
 import com.dalean.everthing.ui.theme.LocalEverthingPalette
@@ -105,6 +108,7 @@ fun ItemDetailScreen(
     imageFile: File?,
     lineageChain: LineageChain? = null,
     onOpenItem: (Long) -> Unit = {},
+    onUpgradeItem: () -> Unit = {},
     onBack: () -> Unit,
     onEditItem: () -> Unit,
     onDeleteItem: () -> Unit,
@@ -131,7 +135,7 @@ fun ItemDetailScreen(
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background)
+            .vintagePaperBackground()
             .statusBarsPadding()
             .navigationBarsPadding(),
         contentPadding = PaddingValues(
@@ -187,12 +191,45 @@ fun ItemDetailScreen(
                     .padding(top = 4.dp, bottom = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                ItemThumbnail(
-                    imageFile = imageFile,
-                    iconKey = detail.item.iconKey,
-                    size = 112.dp,
-                    cornerRadius = 24.dp,
-                )
+                if (palette.isVintage) {
+                    Box(
+                        modifier = Modifier.size(width = 168.dp, height = 142.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        VintageStampShowcaseFrame(
+                            size = 132.dp,
+                            ornate = true,
+                            accentColor = palette.frameBorderOuter,
+                        ) {
+                            ItemThumbnail(
+                                imageFile = imageFile,
+                                iconKey = detail.item.iconKey,
+                                size = 94.dp,
+                                cornerRadius = 12.dp,
+                            )
+                        }
+                        val postmarkLabel = when (detail.status) {
+                            ItemStatus.ACTIVE -> "服役中"
+                            ItemStatus.SOLD -> "已卖出"
+                            ItemStatus.RETIRED -> "已退役"
+                        }
+                        VintagePostmarkWatermark(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(width = 96.dp, height = 52.dp),
+                            stampText = postmarkLabel,
+                            waveOnLeft = false,
+                            rotationDegrees = -12f,
+                        )
+                    }
+                } else {
+                    ItemThumbnail(
+                        imageFile = imageFile,
+                        iconKey = detail.item.iconKey,
+                        size = 112.dp,
+                        cornerRadius = 24.dp,
+                    )
+                }
                 Spacer(Modifier.height(14.dp))
                 Text(
                     text = detail.item.name,
@@ -392,6 +429,13 @@ fun ItemDetailScreen(
                 cornerRadius = 20.dp,
                 contentPadding = PaddingValues(0.dp),
             ) {
+                if (!(showCostBar && detail.item.purchasePrice > 0L)) {
+                    IosValueRow(
+                        label = "初始购入价",
+                        value = "¥${CostCalculator.formatYuan(detail.item.purchasePrice, includeDecimalsIfNeeded = true)}",
+                    )
+                    IosGroupedDivider()
+                }
                 IosValueRow(
                     label = "分类",
                     value = CategoryTaxonomy.formatLabel(detail.category.name, detail.item.subcategory),
@@ -401,13 +445,6 @@ fun ItemDetailScreen(
                     label = "购入日期",
                     value = CostCalculator.formatEpochDay(detail.item.purchaseDate),
                 )
-                if (!(showCostBar && detail.item.purchasePrice > 0L)) {
-                    IosGroupedDivider()
-                    IosValueRow(
-                        label = "初始购入价",
-                        value = "¥${CostCalculator.formatYuan(detail.item.purchasePrice, includeDecimalsIfNeeded = true)}",
-                    )
-                }
                 val warranty = remember(detail.item, detail.category.name) {
                     WarrantyAndIdleEngine.evaluateWarranty(detail.item, detail.category.name)
                 }
@@ -443,6 +480,16 @@ fun ItemDetailScreen(
                         label = "备注",
                         value = detail.item.note,
                         singleLineValue = false,
+                    )
+                }
+                val isLatestInChain = lineageChain == null || lineageChain.latest.item.id == detail.item.id
+                if (isLatestInChain) {
+                    IosGroupedDivider()
+                    IosValueRow(
+                        label = "换代升级",
+                        value = "录入下一代",
+                        valueColor = palette.signal,
+                        onClick = onUpgradeItem,
                     )
                 }
             }
@@ -1159,7 +1206,14 @@ private fun CircleActionIcon(
                 .then(shadowMod)
                 .size(38.dp)
                 .clip(CircleShape)
-                .background(palette.card),
+                .background(palette.card)
+                .then(
+                    if (palette.isVintage) {
+                        Modifier.border(0.8.dp, palette.frameBorderOuter, CircleShape)
+                    } else {
+                        Modifier
+                    }
+                ),
             contentAlignment = Alignment.Center,
         ) {
             content()

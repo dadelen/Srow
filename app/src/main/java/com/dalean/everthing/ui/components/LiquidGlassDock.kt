@@ -1,5 +1,6 @@
 package com.dalean.everthing.ui.components
 
+import android.graphics.BitmapFactory
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -38,19 +39,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dalean.everthing.R
 import com.dalean.everthing.ui.theme.EverthingDimens
 import com.dalean.everthing.ui.theme.EverthingMotion
 import com.dalean.everthing.ui.theme.LocalEverthingPalette
@@ -119,36 +128,46 @@ fun LiquidGlassBottomBar(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Left 4-Tab Floating Liquid Glass Pill Dock
+        // Left 4-Tab Floating Pill Dock (Vintage warm paper without liquid glass, or Default Liquid Glass)
+        val isVintage = palette.isVintage
         val baseDockModifier = Modifier
             .weight(1f)
             .height(EverthingDimens.DockHeight)
             .shadow(
-                elevation = if (palette.isDark) 12.dp else 10.dp,
+                elevation = if (isVintage) 8.dp else if (palette.isDark) 12.dp else 10.dp,
                 shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = 0.08f),
-                spotColor = Color.Black.copy(alpha = 0.12f),
+                ambientColor = if (isVintage) Color(0x243D2E1E) else Color.Black.copy(alpha = 0.08f),
+                spotColor = if (isVintage) Color(0x2E3D2E1E) else Color.Black.copy(alpha = 0.12f),
             )
-        val dockModifier = if (backdropActive) {
-            baseDockModifier
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { CircleShape },
-                    effects = {
-                        vibrancy()
-                        blur(16.dp.toPx())
-                        lens(10.dp.toPx(), 24.dp.toPx())
-                    },
-                    onDrawSurface = {
-                        drawRect(palette.glassSurface)
-                    },
-                )
-                .border(width = 0.75.dp, brush = glassBorder, shape = CircleShape)
-        } else {
-            baseDockModifier
-                .clip(CircleShape)
-                .background(palette.card.copy(alpha = 0.92f))
-                .border(width = 0.75.dp, brush = glassBorder, shape = CircleShape)
+        val dockModifier = when {
+            isVintage -> {
+                baseDockModifier
+                    .clip(CircleShape)
+                    .background(palette.card)
+                    .border(width = 1.dp, color = palette.frameBorderOuter, shape = CircleShape)
+            }
+            backdropActive -> {
+                baseDockModifier
+                    .drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { CircleShape },
+                        effects = {
+                            vibrancy()
+                            blur(16.dp.toPx())
+                            lens(10.dp.toPx(), 24.dp.toPx())
+                        },
+                        onDrawSurface = {
+                            drawRect(palette.glassSurface)
+                        },
+                    )
+                    .border(width = 0.75.dp, brush = glassBorder, shape = CircleShape)
+            }
+            else -> {
+                baseDockModifier
+                    .clip(CircleShape)
+                    .background(palette.card.copy(alpha = 0.92f))
+                    .border(width = 0.75.dp, brush = glassBorder, shape = CircleShape)
+            }
         }
 
         BoxWithConstraints(
@@ -240,7 +259,7 @@ fun LiquidGlassBottomBar(
                 }
             )
 
-            // Continuous sliding liquid droplet capsule (zero-recomposition offset & stretch)
+            // Continuous sliding capsule (subtle warm tint in vintage skin, liquid droplet in default skin)
             Box(
                 modifier = Modifier
                     .offset { IntOffset((indicatorPos.value * slotWidthPx).roundToInt(), 0) }
@@ -254,8 +273,15 @@ fun LiquidGlassBottomBar(
                     }
                     .clip(CircleShape)
                     .background(palette.dockSelectedPill)
-                    .background(dropletGloss)
-                    .border(width = 0.75.dp, brush = dropletBorder, shape = CircleShape)
+                    .then(
+                        if (isVintage) {
+                            Modifier
+                        } else {
+                            Modifier
+                                .background(dropletGloss)
+                                .border(width = 0.75.dp, brush = dropletBorder, shape = CircleShape)
+                        }
+                    )
             )
 
             Row(
@@ -264,8 +290,9 @@ fun LiquidGlassBottomBar(
             ) {
                 tabs.forEach { tab ->
                     val selected = tab == selectedTab
+                    val activeColor = if (isVintage) palette.stampAccent else palette.textPrimary
                     val contentColor by animateColorAsState(
-                        targetValue = if (selected) palette.textPrimary else palette.textSecondary,
+                        targetValue = if (selected) activeColor else palette.textSecondary,
                         animationSpec = EverthingMotion.effectsTween(160),
                         label = "dockTabColor",
                     )
@@ -356,29 +383,61 @@ fun LiquidGlassBottomBar(
                 Color.White.copy(alpha = 0.08f),
             )
         )
-        val fabModifier = if (backdropActive) {
-            baseFabModifier
-                .drawBackdrop(
-                    backdrop = backdrop,
-                    shape = { CircleShape },
-                    effects = {
-                        vibrancy()
-                        blur(16.dp.toPx())
-                        lens(10.dp.toPx(), 24.dp.toPx())
-                    },
-                    onDrawSurface = {
-                        drawRect(blackGlassSurface)
-                    },
-                )
-                .clip(CircleShape)
-                .background(blackGlassGloss)
-                .border(width = 0.75.dp, brush = blackGlassBorder, shape = CircleShape)
-        } else {
-            baseFabModifier
-                .clip(CircleShape)
-                .background(Color(0xFF141416))
-                .background(blackGlassGloss)
-                .border(width = 0.75.dp, brush = blackGlassBorder, shape = CircleShape)
+        val fabModifier = when {
+            isVintage -> {
+                val context = LocalContext.current
+                val sealRed = Color(0xFFA74738)
+                val sealIvory = Color(0xFFF7F1E5)
+                val grainBrush = remember(context) {
+                    val bmp = BitmapFactory.decodeResource(context.resources, R.drawable.vintage_paper_tile)
+                    if (bmp != null) {
+                        ShaderBrush(ImageShader(bmp.asImageBitmap(), TileMode.Repeated, TileMode.Repeated))
+                    } else {
+                        null
+                    }
+                }
+                baseFabModifier
+                    .clip(CircleShape)
+                    .background(sealRed)
+                    .drawBehind {
+                        // Subtle seal-ink grain texture
+                        if (grainBrush != null) {
+                            drawCircle(brush = grainBrush, alpha = 0.24f)
+                        }
+                        // Inner fine warm-ivory ring, preserving outer cinnabar red rim
+                        val r = size.minDimension / 2f
+                        drawCircle(
+                            color = sealIvory.copy(alpha = 0.85f),
+                            radius = r - 4.2.dp.toPx(),
+                            style = Stroke(width = 1.1.dp.toPx()),
+                        )
+                    }
+            }
+            backdropActive -> {
+                baseFabModifier
+                    .drawBackdrop(
+                        backdrop = backdrop,
+                        shape = { CircleShape },
+                        effects = {
+                            vibrancy()
+                            blur(16.dp.toPx())
+                            lens(10.dp.toPx(), 24.dp.toPx())
+                        },
+                        onDrawSurface = {
+                            drawRect(blackGlassSurface)
+                        },
+                    )
+                    .clip(CircleShape)
+                    .background(blackGlassGloss)
+                    .border(width = 0.75.dp, brush = blackGlassBorder, shape = CircleShape)
+            }
+            else -> {
+                baseFabModifier
+                    .clip(CircleShape)
+                    .background(Color(0xFF141416))
+                    .background(blackGlassGloss)
+                    .border(width = 0.75.dp, brush = blackGlassBorder, shape = CircleShape)
+            }
         }.clickable(
             interactionSource = fabInteraction,
             indication = null,
@@ -394,7 +453,7 @@ fun LiquidGlassBottomBar(
             Icon(
                 imageVector = IosIcons.Add,
                 contentDescription = "添加",
-                tint = Color.White,
+                tint = if (isVintage) Color(0xFFF7F1E5) else Color.White,
                 modifier = Modifier.size(26.dp),
             )
         }

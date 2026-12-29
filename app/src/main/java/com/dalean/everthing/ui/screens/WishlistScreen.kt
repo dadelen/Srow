@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,6 +40,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -58,7 +60,12 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -93,9 +100,12 @@ import com.dalean.everthing.ui.components.MoneyText
 import com.dalean.everthing.ui.components.SegmentedItem
 import com.dalean.everthing.ui.components.SpecTagChip
 import com.dalean.everthing.ui.components.WrapFlowRow
+import com.dalean.everthing.ui.components.vintagePaperBackground
 import com.dalean.everthing.ui.theme.EverthingDimens
 import com.dalean.everthing.ui.theme.EverthingMotion
 import com.dalean.everthing.ui.theme.LocalEverthingPalette
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -127,6 +137,11 @@ fun WishlistScreen(
     listState: LazyListState = rememberLazyListState(),
 ) {
     val palette = LocalEverthingPalette.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val view = LocalView.current
+    val screenScope = rememberCoroutineScope()
+    var pendingSheetJob by remember { mutableStateOf<Job?>(null) }
     var activeItem by remember { mutableStateOf<WishlistWithCategory?>(null) }
     var pendingDeleteWishlist by remember { mutableStateOf<WishlistWithCategory?>(null) }
     var showFilterSheet by remember { mutableStateOf(false) }
@@ -137,6 +152,32 @@ fun WishlistScreen(
     LaunchedEffect(searchExpanded) {
         if (searchExpanded) {
             searchFocusRequester.requestFocus()
+        }
+    }
+    fun openSheetAfterIme(open: () -> Unit) {
+        pendingSheetJob?.cancel()
+        val insets = ViewCompat.getRootWindowInsets(view)
+        val imeShowing = insets?.isVisible(WindowInsetsCompat.Type.ime()) == true ||
+            (insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0) > 0
+        if (state.wishlistSearchQuery.isBlank() && searchExpanded) {
+            searchExpanded = false
+        }
+        focusManager.clearFocus(force = true)
+        if (imeShowing) {
+            keyboardController?.hide()
+            pendingSheetJob = screenScope.launch {
+                var waited = 0L
+                while (waited < 200L) {
+                    val cur = ViewCompat.getRootWindowInsets(view)
+                    val stillVisible = (cur?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0) > 0
+                    if (!stillVisible) break
+                    delay(16L)
+                    waited += 16L
+                }
+                open()
+            }
+        } else {
+            open()
         }
     }
     val hasActiveFilter = state.selectedWishlistCategoryId != null ||
@@ -155,7 +196,7 @@ fun WishlistScreen(
         state = listState,
         modifier = Modifier
             .fillMaxSize()
-            .background(palette.background),
+            .vintagePaperBackground(),
         contentPadding = PaddingValues(
             start = EverthingDimens.ScreenHorizontalPadding,
             end = EverthingDimens.ScreenHorizontalPadding,
@@ -193,20 +234,31 @@ fun WishlistScreen(
                         fontWeight = FontWeight.Medium,
                         color = palette.textSecondary,
                     )
+                    val actionBtnSize = if (palette.isVintage) 38.dp else 40.dp
+                    val actionBtnSpacing = if (palette.isVintage) 6.dp else 4.dp
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(actionBtnSpacing),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val vintageCircleBorder = if (palette.isVintage) {
+                            Modifier.border(0.8.dp, palette.frameBorderOuter, CircleShape)
+                        } else {
+                            Modifier
+                        }
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(actionBtnSize)
                                 .clip(CircleShape)
                                 .background(if (searchBarVisible) palette.accent else palette.card)
+                                .then(if (!searchBarVisible) vintageCircleBorder else Modifier)
                                 .clickable {
                                     if (searchBarVisible) {
+                                        focusManager.clearFocus(force = true)
+                                        keyboardController?.hide()
                                         searchExpanded = false
                                         onUpdateSearchQuery("")
                                     } else {
+                                        pendingSheetJob?.cancel()
                                         searchExpanded = true
                                     }
                                 },
@@ -233,7 +285,7 @@ fun WishlistScreen(
                                         .height(34.dp)
                                         .clip(CircleShape)
                                         .background(palette.accent)
-                                        .clickable { showFilterSheet = true }
+                                        .clickable { openSheetAfterIme { showFilterSheet = true } }
                                         .padding(start = 12.dp, end = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(2.dp),
@@ -265,9 +317,10 @@ fun WishlistScreen(
                             } else {
                                 Box(
                                     modifier = Modifier
-                                        .size(40.dp)
+                                        .size(actionBtnSize)
                                         .clip(CircleShape)
-                                        .clickable { showFilterSheet = true },
+                                        .then(vintageCircleBorder)
+                                        .clickable { openSheetAfterIme { showFilterSheet = true } },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
@@ -281,10 +334,11 @@ fun WishlistScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(actionBtnSize)
                                 .clip(CircleShape)
                                 .background(if (isCustomSort) palette.accent else palette.card)
-                                .clickable { showSortSheet = true },
+                                .then(if (!isCustomSort) vintageCircleBorder else Modifier)
+                                .clickable { openSheetAfterIme { showSortSheet = true } },
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
@@ -372,7 +426,7 @@ fun WishlistScreen(
                                         value = state.wishlistSearchQuery,
                                         onValueChange = onUpdateSearchQuery,
                                         singleLine = true,
-                                        textStyle = TextStyle(fontSize = 14.sp, color = palette.textPrimary),
+                                        textStyle = LocalTextStyle.current.copy(fontSize = 14.sp, color = palette.textPrimary),
                                         cursorBrush = SolidColor(palette.accent),
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -412,6 +466,8 @@ fun WishlistScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
                                     .clickable {
+                                        focusManager.clearFocus(force = true)
+                                        keyboardController?.hide()
                                         searchExpanded = false
                                         onUpdateSearchQuery("")
                                     }
