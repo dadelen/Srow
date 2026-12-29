@@ -28,24 +28,22 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,19 +52,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -76,7 +66,6 @@ import androidx.compose.ui.unit.sp
 import com.dalean.everthing.data.model.CalcMode
 import com.dalean.everthing.data.model.ItemStatus
 import com.dalean.everthing.data.model.SpecTagCodec
-import com.dalean.everthing.data.model.WishlistSortOption
 import com.dalean.everthing.data.model.WishlistStatus
 import com.dalean.everthing.data.model.WishlistWithCategory
 import com.dalean.everthing.domain.CostCalculator
@@ -97,6 +86,7 @@ import com.dalean.everthing.ui.components.IosValueRow
 import com.dalean.everthing.ui.components.ItemThumbnail
 import com.dalean.everthing.ui.components.LocalIosSheetDismiss
 import com.dalean.everthing.ui.components.MoneyText
+import com.dalean.everthing.ui.components.ScrollLinkedHeroLayout
 import com.dalean.everthing.ui.components.SegmentedItem
 import com.dalean.everthing.ui.components.SpecTagChip
 import com.dalean.everthing.ui.components.WrapFlowRow
@@ -104,8 +94,6 @@ import com.dalean.everthing.ui.components.vintagePaperBackground
 import com.dalean.everthing.ui.theme.EverthingDimens
 import com.dalean.everthing.ui.theme.EverthingMotion
 import com.dalean.everthing.ui.theme.LocalEverthingPalette
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -115,10 +103,7 @@ fun WishlistScreen(
     bottomPadding: Dp,
     resolveImage: (String?) -> File?,
     onSelectFilter: (WishlistStatus) -> Unit,
-    onSelectCategoryFilter: (Long?, String?) -> Unit = { _, _ -> },
-    onUpdateSearchQuery: (String) -> Unit = {},
-    onClearFilters: () -> Unit = {},
-    onSelectSort: (WishlistSortOption) -> Unit = {},
+    onOpenSearch: () -> Unit,
     onAddClick: () -> Unit = {},
     onOpenAsset: (Long) -> Unit = {},
     onEditWishlist: (WishlistWithCategory) -> Unit,
@@ -137,82 +122,63 @@ fun WishlistScreen(
     listState: LazyListState = rememberLazyListState(),
 ) {
     val palette = LocalEverthingPalette.current
-    val focusManager = LocalFocusManager.current
-    val keyboardController = LocalSoftwareKeyboardController.current
-    val view = LocalView.current
-    val screenScope = rememberCoroutineScope()
-    var pendingSheetJob by remember { mutableStateOf<Job?>(null) }
     var activeItem by remember { mutableStateOf<WishlistWithCategory?>(null) }
     var pendingDeleteWishlist by remember { mutableStateOf<WishlistWithCategory?>(null) }
-    var showFilterSheet by remember { mutableStateOf(false) }
-    var showSortSheet by remember { mutableStateOf(false) }
-    var searchExpanded by remember { mutableStateOf(false) }
-    val searchBarVisible = searchExpanded || state.wishlistSearchQuery.isNotBlank()
-    val searchFocusRequester = remember { FocusRequester() }
-    LaunchedEffect(searchExpanded) {
-        if (searchExpanded) {
-            searchFocusRequester.requestFocus()
-        }
-    }
-    fun openSheetAfterIme(open: () -> Unit) {
-        pendingSheetJob?.cancel()
-        val insets = ViewCompat.getRootWindowInsets(view)
-        val imeShowing = insets?.isVisible(WindowInsetsCompat.Type.ime()) == true ||
-            (insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0) > 0
-        if (state.wishlistSearchQuery.isBlank() && searchExpanded) {
-            searchExpanded = false
-        }
-        focusManager.clearFocus(force = true)
-        if (imeShowing) {
-            keyboardController?.hide()
-            pendingSheetJob = screenScope.launch {
-                var waited = 0L
-                while (waited < 200L) {
-                    val cur = ViewCompat.getRootWindowInsets(view)
-                    val stillVisible = (cur?.getInsets(WindowInsetsCompat.Type.ime())?.bottom ?: 0) > 0
-                    if (!stillVisible) break
-                    delay(16L)
-                    waited += 16L
-                }
-                open()
-            }
-        } else {
-            open()
-        }
-    }
-    val hasActiveFilter = state.selectedWishlistCategoryId != null ||
-        state.selectedWishlistSubcategoryFilter != null
-    val activeFilterLabel = remember(
-        state.categories,
-        state.selectedWishlistCategoryId,
-        state.selectedWishlistSubcategoryFilter,
-    ) {
-        val catName = state.categories.firstOrNull { it.id == state.selectedWishlistCategoryId }?.name
-        state.selectedWishlistSubcategoryFilter ?: catName ?: "筛选"
-    }
-    val isCustomSort = state.selectedWishlistSortOption != WishlistSortOption.CREATED_DATE_DESC
 
-    LazyColumn(
-        state = listState,
+    val statuses = WishlistStatus.entries
+    val statusItems = listOf(
+        SegmentedItem(label = WishlistStatus.PENDING.label, badge = "${state.wishlistSummary.pendingCount}"),
+        SegmentedItem(label = WishlistStatus.PURCHASED.label, badge = "${state.wishlistSummary.purchasedCount}"),
+        SegmentedItem(label = WishlistStatus.DROPPED.label, badge = "${state.wishlistSummary.droppedCount}"),
+    )
+
+    val filterListStates = remember(listState) {
+        mutableMapOf<WishlistStatus, LazyListState>(WishlistStatus.PENDING to listState)
+    }
+    fun listStateFor(filter: WishlistStatus): LazyListState =
+        filterListStates.getOrPut(filter) { LazyListState() }
+
+    val activeListState = listStateFor(state.selectedWishlistFilter)
+    val heroSwitchOffset = remember { Animatable(0f) }
+    var lastRenderedHeroOffset by remember { mutableFloatStateOf(0f) }
+    var currentHeroHeightPx by remember { mutableFloatStateOf(0f) }
+
+    fun computeRawHeroOffset(list: LazyListState): Float =
+        if (list.firstVisibleItemIndex == 0) {
+            -list.firstVisibleItemScrollOffset.toFloat()
+        } else {
+            -(currentHeroHeightPx.coerceAtLeast(1f) + 64f)
+        }
+
+    LaunchedEffect(state.selectedWishlistFilter) {
+        val targetRaw = computeRawHeroOffset(activeListState)
+        val delta = lastRenderedHeroOffset - targetRaw
+        if (kotlin.math.abs(delta) > 0.5f) {
+            heroSwitchOffset.snapTo(delta)
+            heroSwitchOffset.animateTo(
+                targetValue = 0f,
+                animationSpec = EverthingMotion.spatialSpring(isVintage = palette.isVintage),
+            )
+        }
+    }
+
+    ScrollLinkedHeroLayout(
         modifier = Modifier
             .fillMaxSize()
             .vintagePaperBackground(),
-        contentPadding = PaddingValues(
-            start = EverthingDimens.ScreenHorizontalPadding,
-            end = EverthingDimens.ScreenHorizontalPadding,
-            bottom = bottomPadding,
-        ),
-        verticalArrangement = Arrangement.spacedBy(EverthingDimens.CardSpacing),
-    ) {
-        // Unified top summary card: wishlist total + embedded status segmented control
-        item(key = "hero") {
-            val statuses = WishlistStatus.entries
-            val statusItems = listOf(
-                SegmentedItem(label = WishlistStatus.PENDING.label, badge = "${state.wishlistSummary.pendingCount}"),
-                SegmentedItem(label = WishlistStatus.PURCHASED.label, badge = "${state.wishlistSummary.purchasedCount}"),
-                SegmentedItem(label = WishlistStatus.DROPPED.label, badge = "${state.wishlistSummary.droppedCount}"),
-            )
-            Column(modifier = Modifier.fillMaxWidth()) {
+        heroTranslationYPx = {
+            val raw = computeRawHeroOffset(activeListState)
+            val effective = (raw + heroSwitchOffset.value).coerceAtMost(0f)
+            lastRenderedHeroOffset = effective
+            effective
+        },
+        hero = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = EverthingDimens.ScreenHorizontalPadding)
+                    .onSizeChanged { currentHeroHeightPx = it.height.toFloat() },
+            ) {
                 IosCard(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -221,25 +187,20 @@ fun WishlistScreen(
                     cornerRadius = EverthingDimens.HeroCardRadius,
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
                 ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 40.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "心愿清单",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.textSecondary,
-                    )
-                    val actionBtnSize = if (palette.isVintage) 38.dp else 40.dp
-                    val actionBtnSpacing = if (palette.isVintage) 6.dp else 4.dp
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(actionBtnSpacing),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 40.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        Text(
+                            text = "心愿清单",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary,
+                        )
+                        val actionBtnSize = if (palette.isVintage) 38.dp else 40.dp
                         val vintageCircleBorder = if (palette.isVintage) {
                             Modifier.border(0.8.dp, palette.frameBorderOuter, CircleShape)
                         } else {
@@ -249,130 +210,42 @@ fun WishlistScreen(
                             modifier = Modifier
                                 .size(actionBtnSize)
                                 .clip(CircleShape)
-                                .background(if (searchBarVisible) palette.accent else palette.card)
-                                .then(if (!searchBarVisible) vintageCircleBorder else Modifier)
-                                .clickable {
-                                    if (searchBarVisible) {
-                                        focusManager.clearFocus(force = true)
-                                        keyboardController?.hide()
-                                        searchExpanded = false
-                                        onUpdateSearchQuery("")
-                                    } else {
-                                        pendingSheetJob?.cancel()
-                                        searchExpanded = true
-                                    }
-                                },
+                                .background(palette.card)
+                                .then(vintageCircleBorder)
+                                .clickable(onClick = onOpenSearch),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = IosIcons.Search,
                                 contentDescription = "搜索",
-                                tint = if (searchBarVisible) palette.onAccent else palette.textSecondary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        AnimatedContent(
-                            targetState = hasActiveFilter,
-                            transitionSpec = {
-                                fadeIn(EverthingMotion.effectsTween(160)) togetherWith
-                                    fadeOut(EverthingMotion.microTween())
-                            },
-                            label = "wishlistFilterChipTransition",
-                        ) { active ->
-                            if (active) {
-                                Row(
-                                    modifier = Modifier
-                                        .height(34.dp)
-                                        .clip(CircleShape)
-                                        .background(palette.accent)
-                                        .clickable { openSheetAfterIme { showFilterSheet = true } }
-                                        .padding(start = 12.dp, end = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = activeFilterLabel,
-                                        color = palette.onAccent,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 96.dp),
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(28.dp)
-                                            .clip(CircleShape)
-                                            .clickable(onClick = onClearFilters),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            imageVector = IosIcons.Close,
-                                            contentDescription = "清除筛选",
-                                            tint = palette.onAccent,
-                                            modifier = Modifier.size(13.dp),
-                                        )
-                                    }
-                                }
-                            } else {
-                                Box(
-                                    modifier = Modifier
-                                        .size(actionBtnSize)
-                                        .clip(CircleShape)
-                                        .then(vintageCircleBorder)
-                                        .clickable { openSheetAfterIme { showFilterSheet = true } },
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = IosIcons.Filter,
-                                        contentDescription = "分类筛选",
-                                        tint = palette.textSecondary,
-                                        modifier = Modifier.size(18.dp),
-                                    )
-                                }
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(actionBtnSize)
-                                .clip(CircleShape)
-                                .background(if (isCustomSort) palette.accent else palette.card)
-                                .then(if (!isCustomSort) vintageCircleBorder else Modifier)
-                                .clickable { openSheetAfterIme { showSortSheet = true } },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = IosIcons.Sort,
-                                contentDescription = "排序",
-                                tint = if (isCustomSort) palette.onAccent else palette.textSecondary,
+                                tint = palette.textSecondary,
                                 modifier = Modifier.size(18.dp),
                             )
                         }
                     }
-                }
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom,
-                ) {
-                    MoneyText(
-                        amount = CostCalculator.formatYuanCompact(state.wishlistSummary.pendingTotalCents),
-                        amountSize = 36.sp,
-                        symbolSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "已解毒省 ¥${CostCalculator.formatYuanCompact(state.wishlistSummary.droppedSavedCents)}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (state.wishlistSummary.droppedSavedCents > 0L) palette.green else palette.textTertiary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(bottom = 4.dp),
-                    )
-                }
-                Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(4.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom,
+                    ) {
+                        MoneyText(
+                            amount = CostCalculator.formatYuanCompact(state.wishlistSummary.pendingTotalCents),
+                            amountSize = 36.sp,
+                            symbolSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = "已解毒省 ¥${CostCalculator.formatYuanCompact(state.wishlistSummary.droppedSavedCents)}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (state.wishlistSummary.droppedSavedCents > 0L) palette.green else palette.textTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
                     IosSlidingSegmentedControl(
                         segmentedItems = statusItems,
                         selectedIndex = statuses.indexOf(state.selectedWishlistFilter).coerceAtLeast(0),
@@ -380,158 +253,122 @@ fun WishlistScreen(
                         height = 38.dp,
                     )
                 }
+            }
+        },
+    ) { heroHeight ->
+        AnimatedContent(
+            targetState = state.selectedWishlistFilter,
+            transitionSpec = {
+                val fromIdx = statuses.indexOf(initialState).coerceAtLeast(0)
+                val toIdx = statuses.indexOf(targetState).coerceAtLeast(0)
+                EverthingMotion.filterContentTransition(
+                    forward = toIdx >= fromIdx,
+                    isVintage = palette.isVintage,
+                )
+            },
+            modifier = Modifier.fillMaxSize(),
+            label = "wishlistFilterTransition",
+        ) { targetFilter ->
+            val itemsForFilter = remember(targetFilter, state.allWishlists) {
+                state.allWishlists
+                    .filter { entry -> entry.status == targetFilter }
+                    .sortedWith(
+                        compareByDescending<WishlistWithCategory> { it.wishlist.createdDate }
+                            .thenByDescending { it.wishlist.id }
+                    )
+            }
+            val filterListState = listStateFor(targetFilter)
 
-                AnimatedVisibility(
-                    visible = searchBarVisible,
-                    enter = EverthingMotion.expandVertical(),
-                    exit = EverthingMotion.shrinkVertical(),
-                ) {
-                    Column {
-                        Spacer(Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .background(palette.card)
-                                    .padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Icon(
-                                    imageVector = IosIcons.Search,
-                                    contentDescription = null,
-                                    tint = palette.textTertiary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Box(
-                                    modifier = Modifier.weight(1f),
-                                    contentAlignment = Alignment.CenterStart,
-                                ) {
-                                    if (state.wishlistSearchQuery.isEmpty()) {
-                                        Text(
-                                            text = "搜索名称、分类、规格或备注",
-                                            fontSize = 14.sp,
-                                            color = palette.textTertiary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                    BasicTextField(
-                                        value = state.wishlistSearchQuery,
-                                        onValueChange = onUpdateSearchQuery,
-                                        singleLine = true,
-                                        textStyle = LocalTextStyle.current.copy(fontSize = 14.sp, color = palette.textPrimary),
-                                        cursorBrush = SolidColor(palette.accent),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .focusRequester(searchFocusRequester),
-                                    )
-                                }
-                                if (state.wishlistSearchQuery.isNotEmpty()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(CircleShape)
-                                            .clickable { onUpdateSearchQuery("") },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(20.dp)
-                                                .clip(CircleShape)
-                                                .background(palette.secondaryContainer),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = IosIcons.Close,
-                                                contentDescription = "清除搜索",
-                                                tint = palette.textPrimary,
-                                                modifier = Modifier.size(12.dp),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            Text(
-                                text = "取消",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = palette.textSecondary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        focusManager.clearFocus(force = true)
-                                        keyboardController?.hide()
-                                        searchExpanded = false
-                                        onUpdateSearchQuery("")
-                                    }
-                                    .padding(horizontal = 4.dp, vertical = 8.dp),
-                            )
-                        }
+            LazyColumn(
+                state = filterListState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = EverthingDimens.ScreenHorizontalPadding,
+                    end = EverthingDimens.ScreenHorizontalPadding,
+                    bottom = bottomPadding,
+                ),
+                verticalArrangement = Arrangement.spacedBy(EverthingDimens.CardSpacing),
+            ) {
+                item(key = "__hero_spacer__") {
+                    Spacer(Modifier.height(heroHeight))
+                }
+
+                if (itemsForFilter.isEmpty()) {
+                    item(key = "empty") {
+                        val isPendingDefaultEmpty = targetFilter == WishlistStatus.PENDING
+                        EmptyPlaceholder(
+                            icon = IosIcons.TabWishlist,
+                            title = when (targetFilter) {
+                                WishlistStatus.PENDING -> "暂无心愿"
+                                WishlistStatus.PURCHASED -> "暂无已拔草记录"
+                                WishlistStatus.DROPPED -> "暂无已解毒记录"
+                            },
+                            subtitle = if (isPendingDefaultEmpty) "先记入心愿冷静几天，避免冲动消费" else null,
+                            actionLabel = if (isPendingDefaultEmpty) "记下第一个心愿" else null,
+                            onAction = if (isPendingDefaultEmpty) onAddClick else null,
+                        )
+                    }
+                } else {
+                    items(itemsForFilter, key = { it.wishlist.id }) { entry ->
+                        WishlistCard(
+                            entry = entry,
+                            realityCheck = state.wishlistRealityChecks[entry.wishlist.id],
+                            imageFile = resolveImage(entry.wishlist.imagePath),
+                            onClick = { activeItem = entry },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = EverthingMotion.gridFadeInTween(isVintage = palette.isVintage),
+                                fadeOutSpec = EverthingMotion.gridFadeOutTween(isVintage = palette.isVintage),
+                                placementSpec = EverthingMotion.gridPlacementSpring(isVintage = palette.isVintage),
+                            ),
+                        )
                     }
                 }
             }
         }
-
-        if (state.filteredWishlists.isEmpty()) {
-            item(key = "empty") {
-                val isFilteringOrSearching = hasActiveFilter || state.wishlistSearchQuery.isNotBlank()
-                val isPendingDefaultEmpty = !isFilteringOrSearching && state.selectedWishlistFilter == WishlistStatus.PENDING
-                EmptyPlaceholder(
-                    icon = IosIcons.TabWishlist,
-                    title = if (isFilteringOrSearching) {
-                        "当前筛选下暂无心愿"
-                    } else {
-                        when (state.selectedWishlistFilter) {
-                            WishlistStatus.PENDING -> "暂无心愿"
-                            WishlistStatus.PURCHASED -> "暂无已拔草记录"
-                            WishlistStatus.DROPPED -> "暂无已解毒记录"
-                        }
-                    },
-                    subtitle = if (isPendingDefaultEmpty) "先记入心愿冷静几天，避免冲动消费" else null,
-                    actionLabel = when {
-                        isPendingDefaultEmpty -> "记下第一个心愿"
-                        isFilteringOrSearching -> "清空筛选"
-                        else -> null
-                    },
-                    onAction = when {
-                        isPendingDefaultEmpty -> onAddClick
-                        isFilteringOrSearching -> {
-                            {
-                                onClearFilters()
-                                if (state.wishlistSearchQuery.isNotBlank()) {
-                                    searchExpanded = false
-                                    onUpdateSearchQuery("")
-                                }
-                            }
-                        }
-                        else -> null
-                    },
-                )
-            }
-        } else {
-            items(state.filteredWishlists, key = { it.wishlist.id }) { entry ->
-                WishlistCard(
-                    entry = entry,
-                    realityCheck = state.wishlistRealityChecks[entry.wishlist.id],
-                    imageFile = resolveImage(entry.wishlist.imagePath),
-                    onClick = { activeItem = entry },
-                    modifier = Modifier.animateItem(
-                        fadeInSpec = EverthingMotion.effectsTween(200),
-                        fadeOutSpec = EverthingMotion.microTween(),
-                        placementSpec = EverthingMotion.spatialSpring(),
-                    ),
-                )
-            }
-        }
     }
 
+    WishlistItemActionSheets(
+        state = state,
+        activeItem = activeItem,
+        pendingDeleteWishlist = pendingDeleteWishlist,
+        resolveImage = resolveImage,
+        onDismissActive = { activeItem = null },
+        onRequestDelete = { pendingDeleteWishlist = it },
+        onDismissDelete = { pendingDeleteWishlist = null },
+        onOpenAsset = onOpenAsset,
+        onEditWishlist = onEditWishlist,
+        onConvertToAsset = onConvertToAsset,
+        onMarkDropped = onMarkDropped,
+        onRestorePending = onRestorePending,
+        onDeleteWishlist = onDeleteWishlist,
+    )
+}
+
+@Composable
+internal fun WishlistItemActionSheets(
+    state: MainUiState,
+    activeItem: WishlistWithCategory?,
+    pendingDeleteWishlist: WishlistWithCategory?,
+    resolveImage: (String?) -> File?,
+    onDismissActive: () -> Unit,
+    onRequestDelete: (WishlistWithCategory) -> Unit,
+    onDismissDelete: () -> Unit,
+    onOpenAsset: (Long) -> Unit,
+    onEditWishlist: (WishlistWithCategory) -> Unit,
+    onConvertToAsset: (
+        entry: WishlistWithCategory,
+        actualPriceCents: Long,
+        purchaseDate: Long,
+        calcMode: CalcMode,
+        replacedItemId: Long?,
+        markReplacedStatus: ItemStatus?,
+        replacedResaleCents: Long,
+    ) -> Unit,
+    onMarkDropped: (WishlistWithCategory) -> Unit,
+    onRestorePending: (WishlistWithCategory) -> Unit,
+    onDeleteWishlist: (WishlistWithCategory) -> Unit,
+) {
+    val palette = LocalEverthingPalette.current
     // Unified Action + Convert BottomSheet (in-place transition, no chained sheet flicker)
     activeItem?.let { entry ->
         var isConverting by remember(entry.wishlist.id) { mutableStateOf(false) }
@@ -569,7 +406,7 @@ fun WishlistScreen(
         }
 
         IosModalSheet(
-            onDismissRequest = { activeItem = null },
+            onDismissRequest = { onDismissActive() },
             containerColor = palette.background,
             dismissOnScrimClick = !isConverting,
         ) {
@@ -681,7 +518,7 @@ fun WishlistScreen(
                                     onClick = {
                                         dismissAnd {
                                             onMarkDropped(entry)
-                                            activeItem = null
+                                            onDismissActive()
                                         }
                                     },
                                 )
@@ -692,7 +529,7 @@ fun WishlistScreen(
                                     onClick = {
                                         dismissAnd {
                                             onEditWishlist(entry)
-                                            activeItem = null
+                                            onDismissActive()
                                         }
                                     },
                                 )
@@ -702,8 +539,8 @@ fun WishlistScreen(
                                         .fillMaxWidth()
                                         .clickable {
                                             dismissAnd {
-                                                activeItem = null
-                                                pendingDeleteWishlist = entry
+                                                onDismissActive()
+                                                onRequestDelete(entry)
                                             }
                                         }
                                         .padding(horizontal = 16.dp, vertical = 15.dp),
@@ -736,7 +573,7 @@ fun WishlistScreen(
                                         value = convertedAsset.item.name,
                                         onClick = {
                                             dismissAnd {
-                                                activeItem = null
+                                                onDismissActive()
                                                 onOpenAsset(convertedAsset.item.id)
                                             }
                                         },
@@ -750,7 +587,7 @@ fun WishlistScreen(
                                         onClick = {
                                             dismissAnd {
                                                 onRestorePending(entry)
-                                                activeItem = null
+                                                onDismissActive()
                                             }
                                         },
                                     )
@@ -761,8 +598,8 @@ fun WishlistScreen(
                                         .fillMaxWidth()
                                         .clickable {
                                             dismissAnd {
-                                                activeItem = null
-                                                pendingDeleteWishlist = entry
+                                                onDismissActive()
+                                                onRequestDelete(entry)
                                             }
                                         }
                                         .padding(horizontal = 16.dp, vertical = 15.dp),
@@ -934,7 +771,7 @@ fun WishlistScreen(
                                         markReplacedStatus,
                                         resaleCents,
                                     )
-                                    activeItem = null
+                                    onDismissActive()
                                 }
                             },
                             modifier = Modifier
@@ -990,286 +827,8 @@ fun WishlistScreen(
             confirmText = "删除",
             isDestructive = true,
             onConfirm = { onDeleteWishlist(entry) },
-            onDismiss = { pendingDeleteWishlist = null },
+            onDismiss = onDismissDelete,
         )
-    }
-
-    if (showSortSheet) {
-        IosModalSheet(
-            onDismissRequest = { showSortSheet = false },
-            containerColor = palette.background,
-        ) {
-            val dismissAnd = LocalIosSheetDismiss.current ?: { it() }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Text(
-                    text = "排序方式",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textPrimary,
-                )
-                IosCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = 18.dp,
-                    contentPadding = PaddingValues(0.dp),
-                ) {
-                    WishlistSortOption.entries.forEachIndexed { idx, option ->
-                        if (idx > 0) IosGroupedDivider()
-                        val selected = option == state.selectedWishlistSortOption
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onSelectSort(option)
-                                    dismissAnd { showSortSheet = false }
-                                }
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                text = option.label,
-                                fontSize = 15.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = palette.textPrimary,
-                            )
-                            if (selected) {
-                                Icon(
-                                    imageVector = IosIcons.Check,
-                                    contentDescription = null,
-                                    tint = palette.textPrimary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    if (showFilterSheet) {
-        WishlistFilterSheet(
-            state = state,
-            onSelectCategoryFilter = onSelectCategoryFilter,
-            onClearFilters = onClearFilters,
-            onDismiss = { showFilterSheet = false },
-        )
-    }
-}
-
-@Composable
-private fun WishlistFilterSheet(
-    state: MainUiState,
-    onSelectCategoryFilter: (Long?, String?) -> Unit,
-    onClearFilters: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val palette = LocalEverthingPalette.current
-    var activeCategoryId by remember(state.selectedWishlistCategoryId) {
-        mutableStateOf(state.selectedWishlistCategoryId)
-    }
-    val statusMatched = remember(state.allWishlists, state.selectedWishlistFilter) {
-        state.allWishlists.filter { it.status == state.selectedWishlistFilter }
-    }
-    val countByCategory = remember(statusMatched) {
-        statusMatched.groupingBy { it.wishlist.categoryId }.eachCount()
-    }
-    val activeCategory = remember(state.categories, activeCategoryId) {
-        state.categories.firstOrNull { it.id == activeCategoryId }
-    }
-    val subCounts = remember(statusMatched, activeCategoryId) {
-        if (activeCategoryId == null) {
-            emptyList()
-        } else {
-            statusMatched
-                .filter { it.wishlist.categoryId == activeCategoryId && !it.wishlist.subcategory.isNullOrBlank() }
-                .groupingBy { it.wishlist.subcategory!! }
-                .eachCount()
-                .entries
-                .sortedByDescending { it.value }
-                .map { it.key to it.value }
-        }
-    }
-    val hasAnyFilter = state.selectedWishlistCategoryId != null ||
-        state.selectedWishlistSubcategoryFilter != null
-
-    IosModalSheet(
-        onDismissRequest = onDismiss,
-        containerColor = palette.background,
-    ) {
-        val dismissAnd = LocalIosSheetDismiss.current ?: { it() }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "分类筛选",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textPrimary,
-                )
-                if (hasAnyFilter) {
-                    TextButton(
-                        onClick = {
-                            onClearFilters()
-                            activeCategoryId = null
-                        },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) {
-                        Text("重置", fontSize = 13.sp, color = palette.textSecondary)
-                    }
-                }
-            }
-
-            Text(
-                text = "大类",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.textSecondary,
-                modifier = Modifier.padding(horizontal = 2.dp),
-            )
-            WrapFlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalSpacing = 8.dp,
-                verticalSpacing = 8.dp,
-            ) {
-                val allActive = activeCategoryId == null
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(EverthingDimens.ChipRadius))
-                        .background(if (allActive) palette.accent else palette.card)
-                        .clickable {
-                            activeCategoryId = null
-                            onSelectCategoryFilter(null, null)
-                        }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                ) {
-                    Text(
-                        text = "全部 ${statusMatched.size}",
-                        fontSize = 13.sp,
-                        fontWeight = if (allActive) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (allActive) palette.onAccent else palette.textPrimary,
-                    )
-                }
-                state.categories.forEach { cat ->
-                    val count = countByCategory[cat.id] ?: 0
-                    val active = activeCategoryId == cat.id
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(EverthingDimens.ChipRadius))
-                            .background(if (active) palette.accent else palette.card)
-                            .clickable {
-                                activeCategoryId = cat.id
-                                onSelectCategoryFilter(cat.id, null)
-                            }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                    ) {
-                        Text(
-                            text = if (count > 0) "${cat.name} $count" else cat.name,
-                            fontSize = 13.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (active) palette.onAccent else if (count > 0) palette.textPrimary else palette.textTertiary,
-                        )
-                    }
-                }
-            }
-
-            AnimatedVisibility(
-                visible = activeCategory != null && subCounts.isNotEmpty(),
-                enter = EverthingMotion.expandVertical(),
-                exit = EverthingMotion.shrinkVertical(),
-            ) {
-                val cat = activeCategory
-                if (cat != null && subCounts.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(
-                            text = "细分类（${cat.name}）",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.textSecondary,
-                            modifier = Modifier.padding(horizontal = 2.dp),
-                        )
-                        WrapFlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalSpacing = 8.dp,
-                            verticalSpacing = 8.dp,
-                        ) {
-                            val allSubActive = state.selectedWishlistCategoryId == cat.id && state.selectedWishlistSubcategoryFilter == null
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(EverthingDimens.ChipRadius))
-                                    .background(if (allSubActive) palette.accent else palette.card)
-                                    .clickable {
-                                        onSelectCategoryFilter(cat.id, null)
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
-                            ) {
-                                Text(
-                                    text = "全部${cat.name}",
-                                    fontSize = 12.sp,
-                                    fontWeight = if (allSubActive) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (allSubActive) palette.onAccent else palette.textPrimary,
-                                )
-                            }
-                            subCounts.forEach { (sub, count) ->
-                                val active = state.selectedWishlistCategoryId == cat.id && state.selectedWishlistSubcategoryFilter == sub
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(EverthingDimens.ChipRadius))
-                                        .background(if (active) palette.accent else palette.card)
-                                        .clickable {
-                                            onSelectCategoryFilter(cat.id, sub)
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                                ) {
-                                    Text(
-                                        text = "$sub $count",
-                                        fontSize = 12.sp,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (active) palette.onAccent else palette.textPrimary,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Button(
-                onClick = { dismissAnd(onDismiss) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(46.dp),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.accent,
-                    contentColor = palette.onAccent,
-                ),
-            ) {
-                Text(
-                    text = "查看 ${state.filteredWishlists.size} 条结果",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        }
     }
 }
 
@@ -1395,7 +954,7 @@ private fun RealityCheckCard(
 }
 
 @Composable
-private fun WishlistCard(
+internal fun WishlistCard(
     entry: WishlistWithCategory,
     realityCheck: RealityCheckResult?,
     imageFile: File?,

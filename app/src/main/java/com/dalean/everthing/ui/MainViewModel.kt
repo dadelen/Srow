@@ -19,7 +19,6 @@ import com.dalean.everthing.data.model.MaintenanceRecordEntity
 import com.dalean.everthing.data.model.MonthlySpend
 import com.dalean.everthing.data.model.ThemeMode
 import com.dalean.everthing.data.model.WishlistItemEntity
-import com.dalean.everthing.data.model.WishlistSortOption
 import com.dalean.everthing.data.model.WishlistStatus
 import com.dalean.everthing.data.model.WishlistSummary
 import com.dalean.everthing.data.model.WishlistWithCategory
@@ -54,10 +53,6 @@ data class MainUiState(
     val filteredWishlists: List<WishlistWithCategory> = emptyList(),
     val wishlistSummary: WishlistSummary = WishlistSummary(0, 0, 0, 0, 0),
     val selectedWishlistFilter: WishlistStatus = WishlistStatus.PENDING,
-    val selectedWishlistCategoryId: Long? = null,
-    val selectedWishlistSubcategoryFilter: String? = null,
-    val wishlistSearchQuery: String = "",
-    val selectedWishlistSortOption: WishlistSortOption = WishlistSortOption.CREATED_DATE_DESC,
     val categorySpends: List<CategorySpend> = emptyList(),
     val monthlySpends: List<MonthlySpend> = emptyList(),
     val lineageChains: List<LineageChain> = emptyList(),
@@ -70,17 +65,9 @@ data class MainUiState(
     val todayEpochDay: Long = CostCalculator.todayEpochDay(),
 )
 
-private data class WishlistFilterState(
-    val status: WishlistStatus,
-    val categoryId: Long?,
-    val subcategory: String?,
-    val searchQuery: String,
-    val sortOption: WishlistSortOption,
-)
-
 private data class UiFilterState(
     val statusFilter: ItemStatus?,
-    val wishlistFilter: WishlistFilterState,
+    val wishlistStatus: WishlistStatus,
 )
 
 private data class DerivedData(
@@ -108,27 +95,13 @@ class MainViewModel(
 
     private val statusFilter = MutableStateFlow<ItemStatus?>(null)
     private val wishlistFilter = MutableStateFlow(WishlistStatus.PENDING)
-    private val wishlistCategoryFilter = MutableStateFlow<Long?>(null)
-    private val wishlistSubcategoryFilter = MutableStateFlow<String?>(null)
-    private val wishlistSearchQuery = MutableStateFlow("")
-    private val wishlistSortOption = MutableStateFlow(WishlistSortOption.CREATED_DATE_DESC)
     private val todayEpochDay = MutableStateFlow(CostCalculator.todayEpochDay())
-
-    private val wishlistFilterFlow = combine(
-        wishlistFilter,
-        wishlistCategoryFilter,
-        wishlistSubcategoryFilter,
-        wishlistSearchQuery,
-        wishlistSortOption,
-    ) { status, catId, sub, query, sort ->
-        WishlistFilterState(status, catId, sub, query, sort)
-    }
 
     private val uiFilterFlow = combine(
         statusFilter,
-        wishlistFilterFlow,
-    ) { status, wishFilter ->
-        UiFilterState(status, wishFilter)
+        wishlistFilter,
+    ) { status, wishStatus ->
+        UiFilterState(status, wishStatus)
     }
 
     private val dbFlow = combine(
@@ -287,39 +260,12 @@ class MainViewModel(
                 it.breakdown.unitCostCents ?: it.breakdown.netCostCents.toDouble()
             }
 
-        val validWishlistCategoryId = filter.wishlistFilter.categoryId?.takeIf { id ->
-            derived.categories.any { it.id == id }
-        }
-        val validWishlistSubcategory = filter.wishlistFilter.subcategory?.takeIf { validWishlistCategoryId != null }
-        val wq = filter.wishlistFilter.searchQuery.trim().lowercase()
         val filteredWishlists = derived.allWishlists
-            .filter { entry ->
-                val matchesStatus = entry.status == filter.wishlistFilter.status
-                val matchesCat = validWishlistCategoryId == null || entry.wishlist.categoryId == validWishlistCategoryId
-                val matchesSub = validWishlistSubcategory == null || entry.wishlist.subcategory == validWishlistSubcategory
-                val matchesQuery = wq.isEmpty() ||
-                    entry.wishlist.name.lowercase().contains(wq) ||
-                    entry.category.name.lowercase().contains(wq) ||
-                    (entry.wishlist.subcategory?.lowercase()?.contains(wq) == true) ||
-                    (entry.wishlist.specTags?.lowercase()?.contains(wq) == true) ||
-                    (entry.wishlist.note?.lowercase()?.contains(wq) == true)
-                matchesStatus && matchesCat && matchesSub && matchesQuery
-            }
-            .let { list ->
-                when (filter.wishlistFilter.sortOption) {
-                    WishlistSortOption.CREATED_DATE_DESC -> list.sortedWith(
-                        compareByDescending<WishlistWithCategory> { it.wishlist.createdDate }
-                            .thenByDescending { it.wishlist.id }
-                    )
-                    WishlistSortOption.PRICE_DESC -> list.sortedByDescending { it.wishlist.estimatedPrice }
-                    WishlistSortOption.PRICE_ASC -> list.sortedBy { it.wishlist.estimatedPrice }
-                    WishlistSortOption.COOLDOWN_READY_FIRST -> list.sortedWith(
-                        compareByDescending<WishlistWithCategory> { it.isReadyToBuy }
-                            .thenBy { it.remainingDays }
-                            .thenByDescending { it.addedDays }
-                    )
-                }
-            }
+            .filter { entry -> entry.status == filter.wishlistStatus }
+            .sortedWith(
+                compareByDescending<WishlistWithCategory> { it.wishlist.createdDate }
+                    .thenByDescending { it.wishlist.id }
+            )
 
         MainUiState(
             isLoaded = true,
@@ -331,11 +277,7 @@ class MainViewModel(
             allWishlists = derived.allWishlists,
             filteredWishlists = filteredWishlists,
             wishlistSummary = derived.wishlistSummary,
-            selectedWishlistFilter = filter.wishlistFilter.status,
-            selectedWishlistCategoryId = validWishlistCategoryId,
-            selectedWishlistSubcategoryFilter = validWishlistSubcategory,
-            wishlistSearchQuery = filter.wishlistFilter.searchQuery,
-            selectedWishlistSortOption = filter.wishlistFilter.sortOption,
+            selectedWishlistFilter = filter.wishlistStatus,
             categorySpends = derived.categorySpends,
             monthlySpends = derived.monthlySpends,
             lineageChains = derived.lineageChains,
@@ -388,24 +330,6 @@ class MainViewModel(
 
     fun setWishlistFilter(status: WishlistStatus) {
         wishlistFilter.value = status
-    }
-
-    fun setWishlistCategoryFilter(categoryId: Long?, subcategory: String? = null) {
-        wishlistCategoryFilter.value = categoryId
-        wishlistSubcategoryFilter.value = subcategory
-    }
-
-    fun clearWishlistFilters() {
-        wishlistCategoryFilter.value = null
-        wishlistSubcategoryFilter.value = null
-    }
-
-    fun setWishlistSearchQuery(query: String) {
-        wishlistSearchQuery.value = query
-    }
-
-    fun setWishlistSortOption(option: WishlistSortOption) {
-        wishlistSortOption.value = option
     }
 
     fun saveItem(
@@ -534,10 +458,6 @@ class MainViewModel(
     fun deleteCategory(category: CategoryEntity, onResult: (Result<Unit>) -> Unit = {}) {
         viewModelScope.launch {
             val res = repository.deleteCategory(category)
-            if (res.isSuccess && wishlistCategoryFilter.value == category.id) {
-                wishlistCategoryFilter.value = null
-                wishlistSubcategoryFilter.value = null
-            }
             onResult(res)
         }
     }
@@ -573,10 +493,6 @@ class MainViewModel(
     ) {
         viewModelScope.launch {
             val res = repository.migrateAndDeleteCategory(from, toCategoryId)
-            if (res.isSuccess && wishlistCategoryFilter.value == from.id) {
-                wishlistCategoryFilter.value = null
-                wishlistSubcategoryFilter.value = null
-            }
             onResult(res)
         }
     }
@@ -588,10 +504,6 @@ class MainViewModel(
     fun importBackup(uri: Uri, onResult: (Result<Int>) -> Unit) {
         viewModelScope.launch {
             val res = repository.importBackup(uri)
-            if (res.isSuccess) {
-                wishlistCategoryFilter.value = null
-                wishlistSubcategoryFilter.value = null
-            }
             val result = res.map { it.items.size + it.wishlistItems.size }
             onResult(result)
         }

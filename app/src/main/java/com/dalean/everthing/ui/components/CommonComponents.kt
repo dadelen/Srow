@@ -113,6 +113,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
@@ -215,48 +216,52 @@ fun IosModalSheet(
     val dismissVelocityPx = remember(density) { with(density) { 1000.dp.toPx() } }
     val predictiveMaxOffsetPx = remember(density) { with(density) { 80.dp.toPx() } }
 
+    val isVintageNow by rememberUpdatedState(palette.isVintage)
+
     LaunchedEffect(sheetHeightPx > 0f) {
         if (sheetHeightPx > 0f && !dismissing) {
             openProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(
-                    durationMillis = EverthingMotion.DURATION_MODAL_ENTER,
-                    easing = EverthingMotion.IosEase,
+                animationSpec = EverthingMotion.sheetSpring(
+                    isVintage = isVintageNow,
+                    visibilityThreshold = 0.001f,
                 ),
             )
         }
     }
 
-    val dismissWithAnimation: SheetDismissAction = remember {
-        { afterHide ->
-            if (!dismissing) {
-                dismissing = true
-                hideImeAction?.invoke()
-                scope.launch {
-                    val targetHeight = if (sheetHeightPx > 0f) sheetHeightPx else 1200f
-                    if (dragOffsetPx.value > 20f) {
-                        val remainingFrac = ((targetHeight - dragOffsetPx.value) / targetHeight).coerceIn(0.25f, 1f)
-                        dragOffsetPx.animateTo(
-                            targetValue = targetHeight,
-                            animationSpec = tween(
-                                durationMillis = (EverthingMotion.DURATION_MODAL_EXIT * remainingFrac).roundToInt(),
-                                easing = EverthingMotion.IosEase,
-                            ),
-                        )
-                    } else {
-                        openProgress.animateTo(
-                            targetValue = 0f,
-                            animationSpec = tween(
-                                durationMillis = EverthingMotion.DURATION_MODAL_EXIT,
-                                easing = EverthingMotion.IosEase,
-                            ),
-                        )
-                    }
-                }.invokeOnCompletion {
-                    afterHide()
+    fun dismissInternal(velocityY: Float = 0f, afterHide: () -> Unit) {
+        if (!dismissing) {
+            dismissing = true
+            hideImeAction?.invoke()
+            scope.launch {
+                val targetHeight = if (sheetHeightPx > 0f) sheetHeightPx else 1200f
+                if (dragOffsetPx.value > 20f || velocityY > 0f) {
+                    dragOffsetPx.animateTo(
+                        targetValue = targetHeight,
+                        initialVelocity = velocityY.coerceAtLeast(0f),
+                        animationSpec = EverthingMotion.sheetSpring(
+                            isVintage = isVintageNow,
+                            visibilityThreshold = 0.5f,
+                        ),
+                    )
+                } else {
+                    openProgress.animateTo(
+                        targetValue = 0f,
+                        animationSpec = EverthingMotion.sheetSpring(
+                            isVintage = isVintageNow,
+                            visibilityThreshold = 0.001f,
+                        ),
+                    )
                 }
+            }.invokeOnCompletion {
+                afterHide()
             }
         }
+    }
+
+    val dismissWithAnimation: SheetDismissAction = remember {
+        { afterHide -> dismissInternal(velocityY = 0f, afterHide = afterHide) }
     }
 
     fun settleDrag(velocityY: Float) {
@@ -266,13 +271,13 @@ fun IosModalSheet(
         val shouldDismiss = dragOffsetPx.value > threshold ||
             (velocityY > dismissVelocityPx && dragOffsetPx.value >= -2f)
         if (shouldDismiss) {
-            dismissWithAnimation(currentOnDismiss)
+            dismissInternal(velocityY = velocityY, afterHide = currentOnDismiss)
         } else {
             scope.launch {
                 dragOffsetPx.animateTo(
                     targetValue = 0f,
                     initialVelocity = velocityY,
-                    animationSpec = EverthingMotion.sheetSpring(),
+                    animationSpec = EverthingMotion.sheetSpring(isVintage = isVintageNow),
                 )
             }
         }
@@ -556,11 +561,11 @@ fun IosToastHost(
     ) {
         AnimatedVisibility(
             visible = currentData != null,
-            enter = slideInVertically(EverthingMotion.snappySpring()) { -it - 24 } +
-                scaleIn(EverthingMotion.snappySpring(), initialScale = 0.94f) +
+            enter = slideInVertically(EverthingMotion.snappySpring(isVintage = palette.isVintage)) { -it - 24 } +
+                scaleIn(EverthingMotion.snappySpring(isVintage = palette.isVintage), initialScale = 0.95f) +
                 fadeIn(EverthingMotion.microTween()),
-            exit = slideOutVertically(tween(260, easing = EverthingMotion.IosEase)) { -it - 24 } +
-                scaleOut(tween(240, easing = EverthingMotion.IosEase), targetScale = 0.95f) +
+            exit = slideOutVertically(EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST)) { -it - 24 } +
+                scaleOut(EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST), targetScale = 0.96f) +
                 fadeOut(EverthingMotion.microTween()),
         ) {
             val data = currentData ?: lastData ?: return@AnimatedVisibility
@@ -676,28 +681,28 @@ fun IosSwitch(
     val thumbHeight = 27.dp
     val thumbWidth by animateDpAsState(
         targetValue = if (pressed || isDragging) 32.dp else 27.dp,
-        animationSpec = EverthingMotion.snappySpring(),
+        animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
         label = "iosSwitchThumbWidth",
     )
 
     val thumbProgressState = animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 340f),
+        animationSpec = EverthingMotion.segmentSpring(isVintage = palette.isVintage),
         label = "iosSwitchProgress",
     )
     val trackColor by animateColorAsState(
         targetValue = if (checked) palette.green else palette.secondaryContainer,
-        animationSpec = EverthingMotion.effectsTween(240),
+        animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
         label = "iosSwitchTrackColor",
     )
     val thumbColor by animateColorAsState(
         targetValue = if (checked) Color.White else palette.card,
-        animationSpec = EverthingMotion.effectsTween(240),
+        animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
         label = "iosSwitchThumbColor",
     )
     val borderAlphaState = animateFloatAsState(
         targetValue = if (checked) 0f else 1f,
-        animationSpec = EverthingMotion.effectsTween(240),
+        animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
         label = "iosSwitchBorderAlpha",
     )
 
@@ -821,12 +826,10 @@ fun IosCard(
     val pressModifier = if (onClick != null) {
         val interactionSource = remember { MutableInteractionSource() }
         val pressed by interactionSource.collectIsPressedAsState()
+        val pressTarget = if (palette.isVintage) 0.99f else 0.985f
         val pressScale by animateFloatAsState(
-            targetValue = if (pressed) 0.985f else 1f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = Spring.StiffnessMedium,
-            ),
+            targetValue = if (pressed) pressTarget else 1f,
+            animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
             label = "cardPressScale",
         )
         Modifier
@@ -1723,10 +1726,7 @@ fun IosSlidingSegmentedControl(
         if (!isDragging) {
             indicatorPos.animateTo(
                 targetValue = clampedSelected.toFloat(),
-                animationSpec = spring(
-                    dampingRatio = 0.88f,
-                    stiffness = 320f,
-                ),
+                animationSpec = EverthingMotion.segmentSpring(isVintage = palette.isVintage),
             )
         }
     }
@@ -1809,10 +1809,7 @@ fun IosSlidingSegmentedControl(
                         scope.launch {
                             indicatorPos.animateTo(
                                 targetValue = targetIdx.toFloat(),
-                                animationSpec = spring(
-                                    dampingRatio = 0.88f,
-                                    stiffness = 320f,
-                                ),
+                                animationSpec = EverthingMotion.segmentSpring(isVintage = palette.isVintage),
                             )
                         }
                     },
@@ -1822,10 +1819,7 @@ fun IosSlidingSegmentedControl(
                         scope.launch {
                             indicatorPos.animateTo(
                                 targetValue = fallback.toFloat(),
-                                animationSpec = spring(
-                                    dampingRatio = 0.88f,
-                                    stiffness = 320f,
-                                ),
+                                animationSpec = EverthingMotion.segmentSpring(isVintage = palette.isVintage),
                             )
                         }
                     },
@@ -2764,6 +2758,40 @@ fun SpecTagChip(
                 tint = palette.textTertiary,
                 modifier = Modifier.size(13.dp),
             )
+        }
+    }
+}
+
+/**
+ * Measures [hero] first so [content] immediately receives the exact [heroHeight] on frame 0
+ * (zero layout jump). Places [hero] above [content] and translates it strictly in the layer
+ * phase via [heroTranslationYPx] for 120Hz scroll lockstep without relayouts.
+ */
+@Composable
+fun ScrollLinkedHeroLayout(
+    heroTranslationYPx: () -> Float,
+    modifier: Modifier = Modifier,
+    hero: @Composable () -> Unit,
+    content: @Composable (heroHeight: Dp) -> Unit,
+) {
+    SubcomposeLayout(modifier = modifier) { constraints ->
+        val heroPlaceables = subcompose("hero", hero).map {
+            it.measure(constraints.copy(minHeight = 0))
+        }
+        val heroHeightPx = heroPlaceables.maxOfOrNull { it.height } ?: 0
+        val heroHeightDp = heroHeightPx.toDp()
+
+        val contentPlaceables = subcompose("content") {
+            content(heroHeightDp)
+        }.map { it.measure(constraints) }
+
+        layout(constraints.maxWidth, constraints.maxHeight) {
+            contentPlaceables.forEach { it.placeRelative(0, 0) }
+            heroPlaceables.forEach { placeable ->
+                placeable.placeRelativeWithLayer(0, 0) {
+                    translationY = heroTranslationYPx()
+                }
+            }
         }
     }
 }

@@ -92,6 +92,7 @@ import com.dalean.everthing.ui.screens.ItemDetailScreen
 import com.dalean.everthing.ui.screens.SettingsScreen
 import com.dalean.everthing.ui.screens.TrendsScreen
 import com.dalean.everthing.ui.screens.WishlistScreen
+import com.dalean.everthing.ui.screens.WishlistSearchScreen
 import com.dalean.everthing.ui.theme.EverthingDimens
 import com.dalean.everthing.ui.theme.EverthingMotion
 import com.dalean.everthing.ui.theme.EverthingTheme
@@ -104,6 +105,7 @@ import kotlinx.coroutines.launch
 
 private sealed interface OverlayRoute {
     data object AssetSearch : OverlayRoute
+    data object WishlistSearch : OverlayRoute
     data class ItemDetail(val itemId: Long) : OverlayRoute
     data class AddEdit(
         val initialKind: EntryKind,
@@ -293,12 +295,15 @@ private fun EverthingAppRoot(
         if (layer.isExiting) return
         layer.isExiting = true
         val isModal = layer.entry.route is OverlayRoute.AddEdit || layer.entry.route is OverlayRoute.BatchOcr
-        val duration = if (isModal) EverthingMotion.DURATION_MODAL_EXIT else EverthingMotion.DURATION_PAGE_EXIT
-        val easing = if (isModal) EverthingMotion.IosEase else EverthingMotion.PageEase
+        val spec = if (isModal) {
+            EverthingMotion.sheetSpring(isVintage = palette.isVintage, visibilityThreshold = 0.001f)
+        } else {
+            EverthingMotion.pageSpring(isVintage = palette.isVintage, visibilityThreshold = 0.001f)
+        }
         scope.launch {
             layer.anim.animateTo(
                 targetValue = 0f,
-                animationSpec = tween(durationMillis = duration, easing = easing),
+                animationSpec = spec,
             )
             layers.remove(layer)
             backGuards.remove(layer.entry.id)
@@ -327,12 +332,15 @@ private fun EverthingAppRoot(
         val layer = OverlayLayerState(entry = entry, anim = Animatable(0f))
         layers.add(layer)
         val isModal = route is OverlayRoute.AddEdit || route is OverlayRoute.BatchOcr
-        val duration = if (isModal) EverthingMotion.DURATION_MODAL_ENTER else EverthingMotion.DURATION_PAGE_ENTER
-        val easing = if (isModal) EverthingMotion.IosEase else EverthingMotion.PageEase
+        val spec = if (isModal) {
+            EverthingMotion.sheetSpring(isVintage = palette.isVintage, visibilityThreshold = 0.001f)
+        } else {
+            EverthingMotion.pageSpring(isVintage = palette.isVintage, visibilityThreshold = 0.001f)
+        }
         scope.launch {
             layer.anim.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = duration, easing = easing),
+                animationSpec = spec,
             )
         }
     }
@@ -450,7 +458,7 @@ private fun EverthingAppRoot(
             if (guard != null && guard()) {
                 // Guard opened discard confirmation dialog; smoothly snap back
                 val snapAnim = Animatable(predictiveBackProgress)
-                snapAnim.animateTo(0f, animationSpec = EverthingMotion.pageSpring()) {
+                snapAnim.animateTo(0f, animationSpec = EverthingMotion.pageSpring(isVintage = palette.isVintage)) {
                     predictiveBackProgress = value
                 }
             } else {
@@ -458,7 +466,7 @@ private fun EverthingAppRoot(
             }
         } catch (_: CancellationException) {
             val snapAnim = Animatable(predictiveBackProgress)
-            snapAnim.animateTo(0f, animationSpec = EverthingMotion.pageSpring()) {
+            snapAnim.animateTo(0f, animationSpec = EverthingMotion.pageSpring(isVintage = palette.isVintage)) {
                 predictiveBackProgress = value
             }
         }
@@ -524,14 +532,17 @@ private fun EverthingAppRoot(
                 AnimatedContent(
                     targetState = selectedTab,
                     transitionSpec = {
-                        val slide = tween<IntOffset>(EverthingMotion.DURATION_STANDARD, easing = EverthingMotion.IosEase)
+                        val slide = tween<IntOffset>(
+                            durationMillis = if (palette.isVintage) 290 else EverthingMotion.DURATION_STANDARD,
+                            easing = EverthingMotion.PageEase,
+                        )
                         val forward = targetState.ordinal > initialState.ordinal
                         if (forward) {
-                            (slideInHorizontally(slide) { (it * 0.10f).toInt() } + fadeIn(EverthingMotion.effectsTween(280))) togetherWith
-                                (slideOutHorizontally(slide) { -(it * 0.06f).toInt() } + fadeOut(EverthingMotion.effectsTween(200)))
+                            (slideInHorizontally(slide) { (it * 0.08f).toInt() } + fadeIn(EverthingMotion.effectsTween(260))) togetherWith
+                                (slideOutHorizontally(slide) { -(it * 0.05f).toInt() } + fadeOut(EverthingMotion.microTween()))
                         } else {
-                            (slideInHorizontally(slide) { -(it * 0.10f).toInt() } + fadeIn(EverthingMotion.effectsTween(280))) togetherWith
-                                (slideOutHorizontally(slide) { (it * 0.06f).toInt() } + fadeOut(EverthingMotion.effectsTween(200)))
+                            (slideInHorizontally(slide) { -(it * 0.08f).toInt() } + fadeIn(EverthingMotion.effectsTween(260))) togetherWith
+                                (slideOutHorizontally(slide) { (it * 0.05f).toInt() } + fadeOut(EverthingMotion.microTween()))
                         }
                     },
                     label = "mainTabTransition",
@@ -581,10 +592,9 @@ private fun EverthingAppRoot(
                             listState = wishlistListState,
                             resolveImage = viewModel::resolveImageFile,
                             onSelectFilter = viewModel::setWishlistFilter,
-                            onSelectCategoryFilter = viewModel::setWishlistCategoryFilter,
-                            onUpdateSearchQuery = viewModel::setWishlistSearchQuery,
-                            onClearFilters = viewModel::clearWishlistFilters,
-                            onSelectSort = viewModel::setWishlistSortOption,
+                            onOpenSearch = {
+                                pushRoute(OverlayRoute.WishlistSearch)
+                            },
                             onAddClick = {
                                 pushRoute(
                                     OverlayRoute.AddEdit(
@@ -872,6 +882,59 @@ private fun EverthingAppRoot(
                                                 }
                                             }
                                         }
+                                    },
+                                )
+                            }
+
+                            OverlayRoute.WishlistSearch -> {
+                                WishlistSearchScreen(
+                                    state = state,
+                                    resolveImage = viewModel::resolveImageFile,
+                                    onBack = { popLayer(layer) },
+                                    onOpenAsset = { itemId ->
+                                        pushRoute(OverlayRoute.ItemDetail(itemId))
+                                    },
+                                    onEditWishlist = { entry ->
+                                        pushRoute(
+                                            OverlayRoute.AddEdit(
+                                                initialKind = EntryKind.WISHLIST,
+                                                allowSwitchKind = false,
+                                                editingWishlist = entry.wishlist,
+                                            )
+                                        )
+                                    },
+                                    onConvertToAsset = { entry, actualPrice, date, mode, replacedId, markStatus, resaleCents ->
+                                        viewModel.convertWishlistToAsset(
+                                            wishlist = entry.wishlist,
+                                            actualPriceCents = actualPrice,
+                                            purchaseDate = date,
+                                            calcMode = mode,
+                                            replacedItemId = replacedId,
+                                            markReplacedStatus = markStatus,
+                                            replacedResaleCents = resaleCents,
+                                        ) {
+                                            Haptics.success(view)
+                                            scope.launch {
+                                                snackbarHostState.currentSnackbarData?.dismiss()
+                                                snackbarHostState.showIosToast("已转入资产", ToastTone.SUCCESS)
+                                            }
+                                        }
+                                    },
+                                    onMarkDropped = { entry ->
+                                        viewModel.markWishlistDropped(entry.wishlist)
+                                        scope.launch {
+                                            snackbarHostState.currentSnackbarData?.dismiss()
+                                            snackbarHostState.showIosToast(
+                                                "已解毒，省下 ¥${CostCalculator.formatYuan(entry.wishlist.estimatedPrice)}",
+                                                ToastTone.INFO,
+                                            )
+                                        }
+                                    },
+                                    onRestorePending = { entry ->
+                                        viewModel.restoreWishlistPending(entry.wishlist)
+                                    },
+                                    onDeleteWishlist = { entry ->
+                                        viewModel.deleteWishlistItem(entry.wishlist)
                                     },
                                 )
                             }

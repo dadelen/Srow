@@ -10,8 +10,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,10 +72,29 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -94,6 +118,7 @@ import com.dalean.everthing.ui.components.vintagePaperBackground
 import com.dalean.everthing.ui.theme.EverthingDimens
 import com.dalean.everthing.ui.theme.EverthingMotion
 import com.dalean.everthing.ui.theme.LocalEverthingPalette
+import com.dalean.everthing.ui.theme.iosPressScale
 
 private val CooldownPresets = listOf(3, 7, 14, 30)
 
@@ -241,7 +266,7 @@ fun SettingsScreen(
         ),
         verticalArrangement = Arrangement.spacedBy(22.dp),
     ) {
-        // 外观（独立通栏滑块）
+        // 外观（卡片化容器：界面风格预览卡 + 颜色模式滑块）
         item(key = "appearance") {
             Box(
                 modifier = Modifier
@@ -250,35 +275,11 @@ fun SettingsScreen(
                     .padding(top = 12.dp),
             ) {
                 SettingsSection(title = "外观") {
-                    val modes = ThemeMode.entries
-                    val modeItems = remember {
-                        modes.map { mode ->
-                            SegmentedItem(
-                                label = mode.label,
-                                icon = when (mode) {
-                                    ThemeMode.SYSTEM -> IosIcons.ThemeSystem
-                                    ThemeMode.LIGHT -> IosIcons.ThemeLight
-                                    ThemeMode.DARK -> IosIcons.ThemeDark
-                                },
-                            )
-                        }
-                    }
-                    IosSlidingSegmentedControl(
-                        segmentedItems = modeItems,
-                        selectedIndex = modes.indexOf(state.settings.themeMode).coerceAtLeast(0),
-                        onSelect = { idx -> onSetThemeMode(modes[idx]) },
-                        height = 42.dp,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    val skins = AppSkin.entries
-                    val skinItems = remember {
-                        skins.map { skin -> SegmentedItem(label = skin.label) }
-                    }
-                    IosSlidingSegmentedControl(
-                        segmentedItems = skinItems,
-                        selectedIndex = skins.indexOf(state.settings.appSkin).coerceAtLeast(0),
-                        onSelect = { idx -> onSetAppSkin(skins[idx]) },
-                        height = 40.dp,
+                    AppearanceSectionCard(
+                        selectedSkin = state.settings.appSkin,
+                        selectedThemeMode = state.settings.themeMode,
+                        onSelectSkin = onSetAppSkin,
+                        onSelectThemeMode = onSetThemeMode,
                     )
                 }
             }
@@ -524,6 +525,7 @@ fun SettingsScreen(
 
     availableRelease?.let { release ->
         UpdateReleaseSheet(
+            currentVersion = versionName,
             release = release,
             downloading = downloadingApk,
             progress = downloadProgress,
@@ -556,6 +558,12 @@ fun SettingsScreen(
                     }
                 }
             },
+            onCancelDownload = {
+                downloadJob?.cancel()
+                downloadJob = null
+                downloadingApk = false
+                downloadProgress = 0f
+            },
             onOpenInBrowser = {
                 GitHubUpdater.openReleaseInBrowser(context, release.htmlUrl)
             },
@@ -584,6 +592,453 @@ private fun SettingsSection(
             modifier = Modifier.padding(start = 16.dp),
         )
         content()
+    }
+}
+
+@Composable
+private fun AppearanceSectionCard(
+    selectedSkin: AppSkin,
+    selectedThemeMode: ThemeMode,
+    onSelectSkin: (AppSkin) -> Unit,
+    onSelectThemeMode: (ThemeMode) -> Unit,
+) {
+    val palette = LocalEverthingPalette.current
+    val modes = ThemeMode.entries
+    val modeItems = remember {
+        modes.map { mode ->
+            SegmentedItem(
+                label = mode.label,
+                icon = when (mode) {
+                    ThemeMode.SYSTEM -> IosIcons.ThemeSystem
+                    ThemeMode.LIGHT -> IosIcons.ThemeLight
+                    ThemeMode.DARK -> IosIcons.ThemeDark
+                },
+            )
+        }
+    }
+
+    IosCard(
+        modifier = Modifier.fillMaxWidth(),
+        cornerRadius = EverthingDimens.ItemCardRadius,
+        contentPadding = PaddingValues(0.dp),
+    ) {
+        // Upper section: visual skin preview cards
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "界面风格",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.textSecondary,
+                modifier = Modifier.padding(start = 2.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                AppSkin.entries.forEach { skin ->
+                    SkinPreviewCard(
+                        skin = skin,
+                        isSelected = skin == selectedSkin,
+                        isDarkPreview = palette.isDark,
+                        onClick = { onSelectSkin(skin) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+
+        IosGroupedDivider()
+
+        // Lower section: color mode segmented control inside card (preserves track contrast in dark themes)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "颜色模式",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.textSecondary,
+                modifier = Modifier.padding(start = 2.dp),
+            )
+            IosSlidingSegmentedControl(
+                segmentedItems = modeItems,
+                selectedIndex = modes.indexOf(selectedThemeMode).coerceAtLeast(0),
+                onSelect = { idx -> onSelectThemeMode(modes[idx]) },
+                height = 40.dp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SkinPreviewCard(
+    skin: AppSkin,
+    isSelected: Boolean,
+    isDarkPreview: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalEverthingPalette.current
+    val haptic = LocalHapticFeedback.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val cardShape = RoundedCornerShape(if (palette.isVintage) 10.dp else 14.dp)
+    val accentColor = if (palette.isVintage) palette.stampAccent else palette.accent
+    val checkTint = if (palette.isVintage) Color(0xFFFAF6EC) else palette.onAccent
+
+    val borderColor by animateColorAsState(
+        targetValue = if (isSelected) accentColor else palette.hairline,
+        animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
+        label = "skinPreviewBorder",
+    )
+    val labelBgColor by animateColorAsState(
+        targetValue = if (isSelected) palette.card else palette.secondaryContainer.copy(alpha = 0.28f),
+        animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
+        label = "skinPreviewLabelBg",
+    )
+
+    Column(
+        modifier = modifier
+            .iosPressScale(interactionSource = interactionSource, pressedScale = 0.97f)
+            .semantics {
+                role = Role.RadioButton
+                selected = isSelected
+            }
+            .clip(cardShape)
+            .border(
+                width = if (isSelected) 1.5.dp else 0.75.dp,
+                color = borderColor,
+                shape = cardShape,
+            )
+            .background(labelBgColor)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+            ) {
+                if (!isSelected) {
+                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onClick()
+                }
+            },
+    ) {
+        SkinPreviewCanvas(
+            skin = skin,
+            isDark = isDarkPreview,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(72.dp),
+        )
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = palette.hairline,
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = skin.label,
+                fontSize = 13.sp,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (isSelected) palette.textPrimary else palette.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(accentColor),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = IosIcons.Check,
+                        contentDescription = null,
+                        tint = checkTint,
+                        modifier = Modifier.size(10.dp),
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .border(1.dp, palette.textTertiary.copy(alpha = 0.45f), CircleShape),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SkinPreviewCanvas(
+    skin: AppSkin,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val density = LocalDensity.current
+    val stampDashEffect = remember(density) {
+        with(density) {
+            PathEffect.dashPathEffect(
+                floatArrayOf(2.2.dp.toPx(), 2.8.dp.toPx()),
+                0f,
+            )
+        }
+    }
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val pad = 8.dp.toPx()
+
+        when (skin) {
+            AppSkin.DEFAULT -> {
+                val bg = if (isDark) Color(0xFF0A0A0C) else Color(0xFFF2F2F7)
+                val card = if (isDark) Color(0xFF1C1C1E) else Color(0xFFFFFFFF)
+                val cardBorder = if (isDark) Color(0x1FFFFFFF) else Color(0x10000000)
+                val linePrimary = if (isDark) Color(0xFFE5E5EA) else Color(0xFF1C1C1E)
+                val lineMuted = if (isDark) Color(0xFF545458) else Color(0xFFC7C7CC)
+                val chipTint = if (isDark) Color(0xFF2C2C2E) else Color(0xFFE5E5EA)
+                val accentDot = if (isDark) Color(0xFF0A84FF) else Color(0xFF007AFF)
+
+                drawRect(color = bg)
+
+                val gap = 5.dp.toPx()
+                val heroH = (h - pad * 2f - gap) * 0.48f
+                val heroCr = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                val heroW = w - pad * 2f
+
+                // Mini hero summary card
+                drawRoundRect(
+                    color = card,
+                    topLeft = Offset(pad, pad),
+                    size = Size(heroW, heroH),
+                    cornerRadius = heroCr,
+                )
+                drawRoundRect(
+                    color = cardBorder,
+                    topLeft = Offset(pad, pad),
+                    size = Size(heroW, heroH),
+                    cornerRadius = heroCr,
+                    style = Stroke(width = 0.6.dp.toPx()),
+                )
+                // Primary metric bar + secondary bar
+                val barStartX = pad + 7.dp.toPx()
+                drawRoundRect(
+                    color = linePrimary,
+                    topLeft = Offset(barStartX, pad + heroH * 0.28f),
+                    size = Size(heroW * 0.34f, 4.5.dp.toPx()),
+                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                )
+                drawRoundRect(
+                    color = lineMuted,
+                    topLeft = Offset(barStartX, pad + heroH * 0.62f),
+                    size = Size(heroW * 0.22f, 2.5.dp.toPx()),
+                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                )
+                // Accent pill on top-right
+                val pillW = 14.dp.toPx()
+                val pillH = 6.dp.toPx()
+                drawRoundRect(
+                    color = accentDot.copy(alpha = 0.22f),
+                    topLeft = Offset(pad + heroW - pillW - 7.dp.toPx(), pad + (heroH - pillH) * 0.5f),
+                    size = Size(pillW, pillH),
+                    cornerRadius = CornerRadius(pillH, pillH),
+                )
+
+                // Two-column mini asset cards below
+                val cardTop = pad + heroH + gap
+                val cardH = h - pad - cardTop
+                val colW = (heroW - gap) / 2f
+                val smallCr = CornerRadius(5.dp.toPx(), 5.dp.toPx())
+                for (col in 0..1) {
+                    val left = pad + col * (colW + gap)
+                    drawRoundRect(
+                        color = card,
+                        topLeft = Offset(left, cardTop),
+                        size = Size(colW, cardH),
+                        cornerRadius = smallCr,
+                    )
+                    drawRoundRect(
+                        color = cardBorder,
+                        topLeft = Offset(left, cardTop),
+                        size = Size(colW, cardH),
+                        cornerRadius = smallCr,
+                        style = Stroke(width = 0.6.dp.toPx()),
+                    )
+                    val thumbSize = (cardH * 0.52f).coerceAtLeast(8.dp.toPx())
+                    val thumbY = cardTop + (cardH - thumbSize) * 0.5f
+                    drawRoundRect(
+                        color = chipTint,
+                        topLeft = Offset(left + 5.dp.toPx(), thumbY),
+                        size = Size(thumbSize, thumbSize),
+                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx()),
+                    )
+                    val textX = left + 5.dp.toPx() + thumbSize + 4.dp.toPx()
+                    val textW = (left + colW - 5.dp.toPx() - textX).coerceAtLeast(6.dp.toPx())
+                    drawRoundRect(
+                        color = linePrimary.copy(alpha = 0.78f),
+                        topLeft = Offset(textX, thumbY + 1.dp.toPx()),
+                        size = Size(textW * 0.85f, 3.dp.toPx()),
+                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                    )
+                    drawRoundRect(
+                        color = lineMuted,
+                        topLeft = Offset(textX, thumbY + thumbSize - 3.dp.toPx()),
+                        size = Size(textW * 0.55f, 2.2.dp.toPx()),
+                        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                    )
+                }
+            }
+
+            AppSkin.VINTAGE_STAMP -> {
+                val paperBg = if (isDark) Color(0xFF1A1613) else Color(0xFFF3ECE0)
+                val cardPaper = if (isDark) Color(0xFF241F1B) else Color(0xFFFAF6EC)
+                val outerBorder = if (isDark) Color(0x70D6C4AC) else Color(0x7A8A7966)
+                val innerBorder = if (isDark) Color(0x42D6C4AC) else Color(0x4D8A7966)
+                val inkPrimary = if (isDark) Color(0xFFE5D7C3) else Color(0xFF382F28)
+                val inkMuted = if (isDark) Color(0xFF837668) else Color(0xFF948678)
+                val stampRed = if (isDark) Color(0xFFD16A5B) else Color(0xFFA24336)
+                val bandSlate = if (isDark) Color(0xFF5C748C) else Color(0xFF4F647A)
+                val bandTerracotta = if (isDark) Color(0xFFBA5D4E) else Color(0xFFB35345)
+
+                drawRect(color = paperBg)
+
+                // Subtle archival horizontal paper rule lines
+                val ruleColor = innerBorder.copy(alpha = 0.25f)
+                val ruleStep = 14.dp.toPx()
+                var ry = ruleStep
+                while (ry < h) {
+                    drawLine(
+                        color = ruleColor,
+                        start = Offset(0f, ry),
+                        end = Offset(w, ry),
+                        strokeWidth = 0.5.dp.toPx(),
+                    )
+                    ry += ruleStep
+                }
+
+                // Left mini archival double-frame card
+                val cardW = (w - pad * 2f) * 0.56f
+                val cardH = h - pad * 2f
+                val cardCr = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                drawRoundRect(
+                    color = cardPaper,
+                    topLeft = Offset(pad, pad),
+                    size = Size(cardW, cardH),
+                    cornerRadius = cardCr,
+                )
+                drawRoundRect(
+                    color = outerBorder,
+                    topLeft = Offset(pad, pad),
+                    size = Size(cardW, cardH),
+                    cornerRadius = cardCr,
+                    style = Stroke(width = 0.9.dp.toPx()),
+                )
+                val inset = 3.dp.toPx()
+                drawRoundRect(
+                    color = innerBorder,
+                    topLeft = Offset(pad + inset, pad + inset),
+                    size = Size(cardW - inset * 2f, cardH - inset * 2f),
+                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+                    style = Stroke(width = 0.6.dp.toPx()),
+                )
+                // Top archival color band
+                val bandInset = 5.5.dp.toPx()
+                drawRoundRect(
+                    color = bandSlate,
+                    topLeft = Offset(pad + bandInset, pad + bandInset),
+                    size = Size(cardW - bandInset * 2f, 5.dp.toPx()),
+                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
+                )
+                // Ink lines inside archival card
+                drawRoundRect(
+                    color = inkPrimary.copy(alpha = 0.82f),
+                    topLeft = Offset(pad + bandInset, pad + 15.dp.toPx()),
+                    size = Size((cardW - bandInset * 2f) * 0.72f, 3.5.dp.toPx()),
+                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
+                )
+                drawRoundRect(
+                    color = inkMuted.copy(alpha = 0.75f),
+                    topLeft = Offset(pad + bandInset, pad + 22.dp.toPx()),
+                    size = Size((cardW - bandInset * 2f) * 0.48f, 2.2.dp.toPx()),
+                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
+                )
+                // Small terracotta seal bar at bottom-left
+                drawRoundRect(
+                    color = stampRed.copy(alpha = 0.85f),
+                    topLeft = Offset(pad + bandInset, pad + cardH - 11.dp.toPx()),
+                    size = Size(14.dp.toPx(), 4.dp.toPx()),
+                    cornerRadius = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx()),
+                )
+
+                // Right mini perforated postage stamp
+                val stampLeft = pad + cardW + 7.dp.toPx()
+                val stampW = (w - pad - stampLeft).coerceAtLeast(24.dp.toPx())
+                val stampTop = pad + 4.dp.toPx()
+                val stampH = cardH - 8.dp.toPx()
+                drawRect(
+                    color = cardPaper,
+                    topLeft = Offset(stampLeft, stampTop),
+                    size = Size(stampW, stampH),
+                )
+                // Perforated border effect
+                drawRect(
+                    color = outerBorder,
+                    topLeft = Offset(stampLeft, stampTop),
+                    size = Size(stampW, stampH),
+                    style = Stroke(
+                        width = 1.4.dp.toPx(),
+                        pathEffect = stampDashEffect,
+                        cap = StrokeCap.Round,
+                    ),
+                )
+                // Stamp top terracotta band
+                val sPad = 4.dp.toPx()
+                drawRect(
+                    color = bandTerracotta,
+                    topLeft = Offset(stampLeft + sPad, stampTop + sPad),
+                    size = Size((stampW - sPad * 2f).coerceAtLeast(4.dp.toPx()), 4.5.dp.toPx()),
+                )
+                // Mini circular vermilion postmark overlapping bottom-right
+                val pmRadius = 9.5.dp.toPx()
+                val pmCenter = Offset(stampLeft + stampW * 0.54f, stampTop + stampH * 0.62f)
+                drawCircle(
+                    color = stampRed.copy(alpha = 0.55f),
+                    radius = pmRadius,
+                    center = pmCenter,
+                    style = Stroke(width = 1.dp.toPx()),
+                )
+                drawCircle(
+                    color = stampRed.copy(alpha = 0.35f),
+                    radius = pmRadius * 0.68f,
+                    center = pmCenter,
+                    style = Stroke(width = 0.65.dp.toPx()),
+                )
+                // Two short cancellation bars through postmark
+                drawLine(
+                    color = stampRed.copy(alpha = 0.48f),
+                    start = Offset(pmCenter.x - pmRadius * 0.55f, pmCenter.y - 1.5.dp.toPx()),
+                    end = Offset(pmCenter.x + pmRadius * 0.55f, pmCenter.y - 1.5.dp.toPx()),
+                    strokeWidth = 0.8.dp.toPx(),
+                )
+                drawLine(
+                    color = stampRed.copy(alpha = 0.48f),
+                    start = Offset(pmCenter.x - pmRadius * 0.45f, pmCenter.y + 1.5.dp.toPx()),
+                    end = Offset(pmCenter.x + pmRadius * 0.45f, pmCenter.y + 1.5.dp.toPx()),
+                    strokeWidth = 0.8.dp.toPx(),
+                )
+            }
+        }
     }
 }
 
@@ -683,8 +1138,8 @@ private fun CooldownDaysSheet(
 
             AnimatedVisibility(
                 visible = customMode,
-                enter = EverthingMotion.expandVertical(),
-                exit = EverthingMotion.shrinkVertical(),
+                enter = EverthingMotion.expandVertical(isVintage = palette.isVintage),
+                exit = EverthingMotion.shrinkVertical(isVintage = palette.isVintage),
             ) {
                 Column {
                     Spacer(Modifier.height(12.dp))
@@ -1081,22 +1536,36 @@ private fun CategoryMigrateDeleteSheet(
 
 @Composable
 private fun UpdateReleaseSheet(
+    currentVersion: String,
     release: ReleaseInfo,
     downloading: Boolean,
     progress: Float,
     downloadedFile: File?,
     onDownloadAndInstall: () -> Unit,
+    onCancelDownload: () -> Unit,
     onOpenInBrowser: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val palette = LocalEverthingPalette.current
     val sizeText = remember(release.apkSizeBytes) { GitHubUpdater.formatSize(release.apkSizeBytes) }
     val isReadyToInstall = downloadedFile != null && downloadedFile.exists()
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = EverthingMotion.effectsTween(180),
+        label = "apkDownloadProgress",
+    )
+    val badgeBg = if (palette.isVintage) palette.stampAccent.copy(alpha = 0.14f) else palette.greenTint
+    val badgeFg = if (palette.isVintage) palette.stampAccent else palette.green
+    val primaryBg = if (palette.isVintage) palette.stampAccent else palette.accent
+    val primaryFg = if (palette.isVintage) Color(0xFFFAF6EC) else palette.onAccent
+    val btnShape = RoundedCornerShape(if (palette.isVintage) 10.dp else 14.dp)
 
     IosModalSheet(
         onDismissRequest = onDismiss,
         containerColor = palette.background,
+        dismissOnScrimClick = !downloading,
     ) {
+        val sheetDismiss = LocalIosSheetDismiss.current
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1105,79 +1574,100 @@ private fun UpdateReleaseSheet(
                 .padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
+            // Header: title + version jump badge + close button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     Text(
                         text = "发现新版本",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold,
                         color = palette.textPrimary,
                     )
-                    Text(
-                        text = "v${release.versionName}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.green,
-                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(palette.greenTint)
-                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                    )
-                }
-                val subtitle = buildString {
-                    if (release.title.isNotBlank() && release.title != "v${release.versionName}" && release.title != release.versionName) {
-                        append(release.title)
-                    }
-                    if (sizeText.isNotEmpty()) {
-                        if (isNotEmpty()) append(" · ")
-                        append("安装包 $sizeText")
-                    }
-                }
-                if (subtitle.isNotEmpty()) {
-                    Text(
-                        text = subtitle,
-                        fontSize = 13.sp,
-                        color = palette.textSecondary,
-                        style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
-                    )
-                }
-            }
-
-            if (release.notes.isNotBlank()) {
-                IosCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = EverthingDimens.SheetCardRadius,
-                    contentPadding = PaddingValues(16.dp),
-                ) {
-                    Text(
-                        text = "更新内容",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.textSecondary,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 220.dp)
-                            .verticalScroll(rememberScrollState()),
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = release.notes,
-                            fontSize = 13.sp,
-                            lineHeight = 20.sp,
-                            color = palette.textPrimary,
+                            text = "v$currentVersion → v${release.versionName}",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = badgeFg,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(if (palette.isVintage) 6.dp else 8.dp))
+                                .background(badgeBg)
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        )
+                        if (sizeText.isNotEmpty()) {
+                            Text(
+                                text = sizeText,
+                                fontSize = 12.sp,
+                                color = palette.textTertiary,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                            )
+                        }
+                    }
+                }
+                if (!downloading) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(CircleShape)
+                            .background(palette.secondaryContainer.copy(alpha = 0.7f))
+                            .clickable { sheetDismiss?.invoke(onDismiss) ?: onDismiss() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = IosIcons.Close,
+                            contentDescription = "关闭",
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(15.dp),
                         )
                     }
                 }
             }
 
-            if (downloading) {
+            // Formatted release notes card
+            if (release.notes.isNotBlank()) {
+                IosCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = EverthingDimens.SheetCardRadius,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Text(
+                        text = "更新日志",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textTertiary,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 250.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        ReleaseNotesMarkdown(
+                            notes = release.notes,
+                            versionName = release.versionName,
+                        )
+                    }
+                }
+            }
+
+            // Smooth expandable download progress card
+            AnimatedVisibility(
+                visible = downloading,
+                enter = EverthingMotion.expandVertical(isVintage = palette.isVintage),
+                exit = EverthingMotion.shrinkVertical(isVintage = palette.isVintage),
+            ) {
                 IosCard(
                     modifier = Modifier.fillMaxWidth(),
                     cornerRadius = EverthingDimens.SheetCardRadius,
@@ -1188,71 +1678,247 @@ private fun UpdateReleaseSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        val downloadedLabel = if (release.apkSizeBytes > 0L) {
+                            val doneBytes = (release.apkSizeBytes * animatedProgress).toLong()
+                            "正在下载 · ${GitHubUpdater.formatSize(doneBytes)} / $sizeText"
+                        } else {
+                            "正在下载安装包..."
+                        }
                         Text(
-                            text = "正在下载安装包...",
-                            fontSize = 13.sp,
+                            text = downloadedLabel,
+                            fontSize = 12.5.sp,
                             color = palette.textSecondary,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
                         )
                         Text(
-                            text = "${(progress * 100).toInt()}%",
+                            text = "${(animatedProgress * 100).toInt()}%",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.textPrimary,
-                            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                            style = TextStyle(fontFeatureSettings = "tnum"),
                         )
                     }
                     Spacer(Modifier.height(10.dp))
                     LinearProgressIndicator(
-                        progress = { progress },
+                        progress = { animatedProgress },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
                             .clip(CircleShape),
-                        color = palette.accent,
+                        color = primaryBg,
                         trackColor = palette.secondaryContainer,
                         drawStopIndicator = {},
                     )
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (release.apkDownloadUrl != null) {
-                    Button(
-                        onClick = onDownloadAndInstall,
-                        enabled = !downloading,
+            // Action area
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (downloading) {
+                    val cancelInteraction = remember { MutableInteractionSource() }
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(50.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = palette.accent,
-                            contentColor = palette.onAccent,
-                        ),
+                            .height(48.dp)
+                            .iosPressScale(cancelInteraction, pressedScale = 0.98f)
+                            .clip(btnShape)
+                            .background(palette.secondaryContainer.copy(alpha = 0.72f))
+                            .border(0.75.dp, palette.hairline, btnShape)
+                            .clickable(
+                                interactionSource = cancelInteraction,
+                                indication = null,
+                                onClick = onCancelDownload,
+                            ),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        val buttonText = when {
-                            downloading -> "下载中 ${(progress * 100).toInt()}%"
-                            isReadyToInstall -> "立即安装"
-                            else -> "下载并安装"
-                        }
                         Text(
-                            text = buttonText,
+                            text = "取消下载",
                             fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textPrimary,
+                        )
+                    }
+                } else {
+                    if (release.apkDownloadUrl != null) {
+                        val installInteraction = remember { MutableInteractionSource() }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .iosPressScale(installInteraction, pressedScale = 0.98f)
+                                .clip(btnShape)
+                                .background(primaryBg)
+                                .clickable(
+                                    interactionSource = installInteraction,
+                                    indication = null,
+                                    onClick = onDownloadAndInstall,
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (isReadyToInstall) "立即安装" else "下载并安装",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = primaryFg,
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = onOpenInBrowser,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "在浏览器中查看",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary,
                         )
                     }
                 }
-                TextButton(
-                    onClick = onOpenInBrowser,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
+            }
+        }
+    }
+}
+
+private sealed interface ReleaseNoteBlock {
+    data class Heading(val text: String) : ReleaseNoteBlock
+    data class Bullet(val text: String) : ReleaseNoteBlock
+    data class Paragraph(val text: String) : ReleaseNoteBlock
+}
+
+@Composable
+private fun ReleaseNotesMarkdown(
+    notes: String,
+    versionName: String,
+) {
+    val palette = LocalEverthingPalette.current
+    val blocks = remember(notes, versionName) {
+        val rawLines = notes.replace("\r\n", "\n").lines()
+        val parsed = mutableListOf<ReleaseNoteBlock>()
+        for (raw in rawLines) {
+            val line = raw.trim()
+            if (line.isEmpty() || line.startsWith("---")) continue
+            when {
+                line.startsWith("#") -> {
+                    val heading = line.trimStart('#').trim()
+                    // Skip redundant top-level version title already displayed in sheet header
+                    if (parsed.isEmpty() && heading.contains(versionName, ignoreCase = true)) {
+                        continue
+                    }
+                    if (heading.isNotEmpty()) parsed.add(ReleaseNoteBlock.Heading(heading))
+                }
+                line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ") -> {
+                    val item = line.drop(2).trim()
+                    if (item.isNotEmpty()) parsed.add(ReleaseNoteBlock.Bullet(item))
+                }
+                else -> parsed.add(ReleaseNoteBlock.Paragraph(line))
+            }
+        }
+        parsed
+    }
+
+    val bulletDotColor = if (palette.isVintage) palette.stampAccent else palette.textTertiary
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        blocks.forEachIndexed { idx, block ->
+            when (block) {
+                is ReleaseNoteBlock.Heading -> {
+                    if (idx > 0) Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "在浏览器中查看",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
+                        text = parseInlineMarkdown(
+                            text = block.text,
+                            primaryColor = palette.textPrimary,
+                            codeBg = palette.secondaryContainer,
+                        ),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                    )
+                }
+                is ReleaseNoteBlock.Bullet -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 7.dp)
+                                .size(4.5.dp)
+                                .clip(CircleShape)
+                                .background(bulletDotColor),
+                        )
+                        Text(
+                            text = parseInlineMarkdown(
+                                text = block.text,
+                                primaryColor = palette.textPrimary,
+                                codeBg = palette.secondaryContainer,
+                            ),
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = palette.textSecondary,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                is ReleaseNoteBlock.Paragraph -> {
+                    Text(
+                        text = parseInlineMarkdown(
+                            text = block.text,
+                            primaryColor = palette.textPrimary,
+                            codeBg = palette.secondaryContainer,
+                        ),
+                        fontSize = 13.sp,
+                        lineHeight = 19.sp,
                         color = palette.textSecondary,
                     )
                 }
+            }
+        }
+    }
+}
+
+private fun parseInlineMarkdown(
+    text: String,
+    primaryColor: Color,
+    codeBg: Color,
+): AnnotatedString = buildAnnotatedString {
+    var i = 0
+    while (i < text.length) {
+        when {
+            text.startsWith("**", i) -> {
+                val end = text.indexOf("**", i + 2)
+                if (end > i + 2) {
+                    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold, color = primaryColor)) {
+                        append(text.substring(i + 2, end))
+                    }
+                    i = end + 2
+                } else {
+                    append(text[i])
+                    i++
+                }
+            }
+            text[i] == '`' -> {
+                val end = text.indexOf('`', i + 1)
+                if (end > i + 1) {
+                    withStyle(
+                        SpanStyle(
+                            fontWeight = FontWeight.Medium,
+                            color = primaryColor,
+                            background = codeBg.copy(alpha = 0.65f),
+                        )
+                    ) {
+                        append(" ${text.substring(i + 1, end)} ")
+                    }
+                    i = end + 1
+                } else {
+                    append(text[i])
+                    i++
+                }
+            }
+            else -> {
+                append(text[i])
+                i++
             }
         }
     }

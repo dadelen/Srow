@@ -434,25 +434,31 @@ fun AddEditScreen(
     }
 
     val ocrPhotoLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickVisualMedia()
-    ) { uri ->
-        if (uri != null) {
-            scope.launch {
-                clearUneditedOcrFields()
-                isOcrProcessing = true
-                val res = OrderScreenshotParser.recognizeFromUri(context, uri)
-                isOcrProcessing = false
-                res.onSuccess { applyParsedDraft(it) }
-                    .onFailure { onShowMessage("截图识别失败，请手动输入", ToastTone.ERROR) }
-            }
-        }
-    }
-
-    val batchOcrPhotoLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
     ) { uris ->
-        if (uris.isNotEmpty()) {
-            onOpenBatchOcr(uris)
+        when {
+            uris.size > 1 && kind == EntryKind.ASSET -> {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+                if (sessionImportedImages.isNotEmpty()) {
+                    onDiscardImportedImages(sessionImportedImages.toList())
+                    sessionImportedImages.clear()
+                }
+                onOpenBatchOcr(uris)
+            }
+            uris.isNotEmpty() -> {
+                if (uris.size > 1 && kind == EntryKind.WISHLIST) {
+                    onShowMessage("心愿单暂不支持批量识图，已识别首张截图", ToastTone.INFO)
+                }
+                scope.launch {
+                    clearUneditedOcrFields()
+                    isOcrProcessing = true
+                    val res = OrderScreenshotParser.recognizeFromUri(context, uris.first())
+                    isOcrProcessing = false
+                    res.onSuccess { applyParsedDraft(it) }
+                        .onFailure { onShowMessage("截图识别失败，请手动输入", ToastTone.ERROR) }
+                }
+            }
         }
     }
 
@@ -770,35 +776,6 @@ fun AddEditScreen(
                                 modifier = Modifier.graphicsLayer { alpha = ocrPulseAlpha.value },
                             )
                         }
-                        if (kind == EntryKind.ASSET) {
-                            Row(
-                                modifier = Modifier
-                                    .clip(pillShape)
-                                    .background(palette.card)
-                                    .then(pillBorder)
-                                    .clickable(enabled = !isOcrProcessing) {
-                                        batchOcrPhotoLauncher.launch(
-                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                        )
-                                    }
-                                    .padding(horizontal = 13.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Icon(
-                                    imageVector = IosIcons.PhotoLibrary,
-                                    contentDescription = null,
-                                    tint = palette.textPrimary,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = "批量识图",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = palette.textPrimary,
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -1076,73 +1053,130 @@ fun AddEditScreen(
                             exit = EverthingMotion.shrinkVertical(),
                         ) {
                             autoSuggestPrev?.let { cand ->
+                                val cardShape = RoundedCornerShape(if (palette.isVintage) 10.dp else 14.dp)
+                                val btnShape = RoundedCornerShape(if (palette.isVintage) 8.dp else 10.dp)
+                                val cardBorder = if (palette.isVintage) palette.frameBorderInner else palette.hairline
+                                val primaryBg = if (palette.isVintage) palette.stampAccent else palette.accent
+                                val primaryFg = if (palette.isVintage) Color(0xFFFAF6EC) else palette.onAccent
+                                val secondaryBorder = if (palette.isVintage) palette.frameBorderOuter else palette.hairline
+                                val retireInteraction = remember { MutableInteractionSource() }
+                                val sellInteraction = remember { MutableInteractionSource() }
+
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp)
-                                        .padding(bottom = 12.dp)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(palette.secondaryContainer)
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                        .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 14.dp)
+                                        .clip(cardShape)
+                                        .background(palette.background.copy(alpha = if (palette.isDark) 0.58f else 0.78f))
+                                        .border(0.75.dp, cardBorder, cardShape)
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Text(
-                                        text = "检测到在役「${cand.item.name}」，这是它的换代吗？",
-                                        fontSize = 12.sp,
-                                        color = palette.textPrimary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
                                     Row(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth(),
                                         verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(palette.accent)
-                                                .clickable {
-                                                    replacedItemId = cand.item.id
-                                                    markReplacedStatus = ItemStatus.RETIRED
-                                                }
-                                                .padding(horizontal = 11.dp, vertical = 5.dp),
+                                        ItemThumbnail(
+                                            imageFile = resolveImage(cand.item.imagePath),
+                                            iconKey = cand.item.iconKey,
+                                            fallbackText = cand.item.name,
+                                            size = 36.dp,
+                                            cornerRadius = if (palette.isVintage) 8.dp else 10.dp,
+                                        )
+                                        Column(
+                                            modifier = Modifier.weight(1f),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp),
                                         ) {
                                             Text(
-                                                text = "接替并退役",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = palette.onAccent,
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(palette.card)
-                                                .clickable {
-                                                    replacedItemId = cand.item.id
-                                                    markReplacedStatus = ItemStatus.SOLD
-                                                }
-                                                .padding(horizontal = 11.dp, vertical = 5.dp),
-                                        ) {
-                                            Text(
-                                                text = "接替并售出",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Medium,
+                                                text = "接替「${cand.item.name}」？",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
                                                 color = palette.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            val usageMeta = if (cand.calcMode == CalcMode.BY_COUNT) {
+                                                "在役 · 已用 ${cand.breakdown.useCount} 次"
+                                            } else {
+                                                "在役 ${cand.breakdown.serviceDays} 天"
+                                            }
+                                            Text(
+                                                text = "$usageMeta · ${CostCalculator.formatEpochDay(cand.item.purchaseDate)} 购入",
+                                                fontSize = 11.sp,
+                                                color = palette.textSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                style = TextStyle(fontFeatureSettings = "tnum"),
                                             )
                                         }
                                         Box(
                                             modifier = Modifier
+                                                .size(32.dp)
                                                 .clip(CircleShape)
                                                 .clickable {
                                                     dismissedAutoReplaceIds = dismissedAutoReplaceIds + cand.item.id
-                                                }
-                                                .padding(horizontal = 8.dp, vertical = 5.dp),
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = IosIcons.Close,
+                                                contentDescription = "忽略",
+                                                tint = palette.textTertiary,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(36.dp)
+                                                .iosPressScale(retireInteraction, pressedScale = 0.97f)
+                                                .clip(btnShape)
+                                                .background(primaryBg)
+                                                .clickable(
+                                                    interactionSource = retireInteraction,
+                                                    indication = androidx.compose.foundation.LocalIndication.current,
+                                                ) {
+                                                    replacedItemId = cand.item.id
+                                                    markReplacedStatus = ItemStatus.RETIRED
+                                                },
+                                            contentAlignment = Alignment.Center,
                                         ) {
                                             Text(
-                                                text = "忽略",
-                                                fontSize = 11.sp,
-                                                color = palette.textTertiary,
+                                                text = "接替并退役",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = primaryFg,
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(36.dp)
+                                                .iosPressScale(sellInteraction, pressedScale = 0.97f)
+                                                .clip(btnShape)
+                                                .background(palette.card)
+                                                .border(0.75.dp, secondaryBorder, btnShape)
+                                                .clickable(
+                                                    interactionSource = sellInteraction,
+                                                    indication = androidx.compose.foundation.LocalIndication.current,
+                                                ) {
+                                                    replacedItemId = cand.item.id
+                                                    markReplacedStatus = ItemStatus.SOLD
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(
+                                                text = "接替并售出",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = palette.textPrimary,
                                             )
                                         }
                                     }

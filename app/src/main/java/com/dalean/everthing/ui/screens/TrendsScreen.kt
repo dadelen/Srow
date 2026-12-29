@@ -220,7 +220,12 @@ fun TrendsScreen(
 
                 AnimatedContent(
                     targetState = chartTab,
-                    transitionSpec = { EverthingMotion.sheetStepTransition(forward = targetState > initialState) },
+                    transitionSpec = {
+                        EverthingMotion.sheetStepTransition(
+                            forward = targetState > initialState,
+                            isVintage = palette.isVintage,
+                        )
+                    },
                     label = "chartContent",
                 ) { tab ->
                     if (tab == 0) {
@@ -251,7 +256,7 @@ fun TrendsScreen(
                                 categoryProgress.snapTo(0f)
                                 categoryProgress.animateTo(
                                     targetValue = 1f,
-                                    animationSpec = tween(320, easing = EverthingMotion.IosEase),
+                                    animationSpec = EverthingMotion.chartGrowthTween(isVintage = palette.isVintage),
                                 )
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -425,7 +430,12 @@ fun TrendsScreen(
                 Spacer(Modifier.height(12.dp))
                 AnimatedContent(
                     targetState = rankingTab,
-                    transitionSpec = { EverthingMotion.sheetStepTransition(forward = targetState > initialState) },
+                    transitionSpec = {
+                        EverthingMotion.sheetStepTransition(
+                            forward = targetState > initialState,
+                            isVintage = palette.isVintage,
+                        )
+                    },
                     label = "rankingContent",
                 ) { tab ->
                     val list = if (tab == 0) bestValueItems else maintenanceHeavyItems
@@ -569,7 +579,7 @@ private fun InteractiveMonthlyChart(
     LaunchedEffect(data) {
         if (!hasPlayedEntry) {
             growth.snapTo(0f)
-            growth.animateTo(1f, animationSpec = tween(420, easing = FastOutSlowInEasing))
+            growth.animateTo(1f, animationSpec = EverthingMotion.chartGrowthTween(isVintage = palette.isVintage))
             onEntryPlayed()
         } else {
             growth.snapTo(1f)

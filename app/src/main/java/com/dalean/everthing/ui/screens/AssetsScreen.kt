@@ -2,6 +2,7 @@ package com.dalean.everthing.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -40,7 +41,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +77,7 @@ import com.dalean.everthing.ui.components.ItemIconCatalog
 import com.dalean.everthing.ui.components.ItemThumbnail
 import com.dalean.everthing.ui.components.LocalIosSheetDismiss
 import com.dalean.everthing.ui.components.MoneyText
+import com.dalean.everthing.ui.components.ScrollLinkedHeroLayout
 import com.dalean.everthing.ui.components.SegmentedItem
 import com.dalean.everthing.ui.components.StatusPillBadge
 import com.dalean.everthing.ui.components.VintagePostmarkWatermark
@@ -102,32 +107,63 @@ fun AssetsScreen(
     val palette = LocalEverthingPalette.current
     var showAttentionSheet by remember { mutableStateOf(false) }
 
-    LazyVerticalGrid(
-        state = gridState,
-        columns = GridCells.Fixed(2),
+    val statuses: List<ItemStatus?> = remember {
+        listOf(null, ItemStatus.ACTIVE, ItemStatus.SOLD, ItemStatus.RETIRED)
+    }
+    val statusItems = listOf(
+        SegmentedItem(label = "全部", badge = "${state.allItems.size}"),
+        SegmentedItem(label = "在役", badge = "${state.assetSummary.activeCount}"),
+        SegmentedItem(label = "售出", badge = "${state.assetSummary.soldCount}"),
+        SegmentedItem(label = "退役", badge = "${state.assetSummary.retiredCount}"),
+    )
+    val selectedIdx = statuses.indexOf(state.selectedStatusFilter).coerceAtLeast(0)
+
+    // Keep an independent LazyGridState per filter so outgoing grids never jump during exit
+    val filterGridStates = remember(gridState) { mutableMapOf<ItemStatus?, LazyGridState>(null to gridState) }
+    fun gridStateFor(filter: ItemStatus?): LazyGridState =
+        filterGridStates.getOrPut(filter) { LazyGridState() }
+
+    val activeGridState = gridStateFor(state.selectedStatusFilter)
+    val heroSwitchOffset = remember { Animatable(0f) }
+    var lastRenderedHeroOffset by remember { mutableFloatStateOf(0f) }
+    var currentHeroHeightPx by remember { mutableFloatStateOf(0f) }
+
+    fun computeRawHeroOffset(grid: LazyGridState): Float =
+        if (grid.firstVisibleItemIndex == 0) {
+            -grid.firstVisibleItemScrollOffset.toFloat()
+        } else {
+            -(currentHeroHeightPx.coerceAtLeast(1f) + 64f)
+        }
+
+    LaunchedEffect(state.selectedStatusFilter) {
+        val targetRaw = computeRawHeroOffset(activeGridState)
+        val delta = lastRenderedHeroOffset - targetRaw
+        if (kotlin.math.abs(delta) > 0.5f) {
+            heroSwitchOffset.snapTo(delta)
+            heroSwitchOffset.animateTo(
+                targetValue = 0f,
+                animationSpec = EverthingMotion.spatialSpring(isVintage = palette.isVintage),
+            )
+        }
+    }
+
+    ScrollLinkedHeroLayout(
         modifier = Modifier
             .fillMaxSize()
             .vintagePaperBackground(),
-        contentPadding = PaddingValues(
-            start = EverthingDimens.ScreenHorizontalPadding,
-            end = EverthingDimens.ScreenHorizontalPadding,
-            bottom = bottomPadding,
-        ),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        // Unified top summary card: daily cost hero + embedded status segmented control
-        item(key = "hero", span = { GridItemSpan(maxLineSpan) }) {
-            val statuses: List<ItemStatus?> = listOf(null, ItemStatus.ACTIVE, ItemStatus.SOLD, ItemStatus.RETIRED)
-            val statusItems = listOf(
-                SegmentedItem(label = "全部", badge = "${state.allItems.size}"),
-                SegmentedItem(label = "在役", badge = "${state.assetSummary.activeCount}"),
-                SegmentedItem(label = "售出", badge = "${state.assetSummary.soldCount}"),
-                SegmentedItem(label = "退役", badge = "${state.assetSummary.retiredCount}"),
-            )
-            val selectedIdx = statuses.indexOf(state.selectedStatusFilter).coerceAtLeast(0)
-
-            Column(modifier = Modifier.fillMaxWidth()) {
+        heroTranslationYPx = {
+            val raw = computeRawHeroOffset(activeGridState)
+            val effective = (raw + heroSwitchOffset.value).coerceAtMost(0f)
+            lastRenderedHeroOffset = effective
+            effective
+        },
+        hero = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = EverthingDimens.ScreenHorizontalPadding)
+                    .onSizeChanged { currentHeroHeightPx = it.height.toFloat() },
+            ) {
                 IosCard(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -136,48 +172,48 @@ fun AssetsScreen(
                     cornerRadius = EverthingDimens.HeroCardRadius,
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
                 ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 40.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "日均成本",
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.textSecondary,
-                    )
-                    val actionBtnSize = if (palette.isVintage) 38.dp else 40.dp
-                    val vintageCircleBorder = if (palette.isVintage) {
-                        Modifier.border(0.8.dp, palette.frameBorderOuter, CircleShape)
-                    } else {
-                        Modifier
-                    }
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .size(actionBtnSize)
-                            .clip(CircleShape)
-                            .background(palette.card)
-                            .then(vintageCircleBorder)
-                            .clickable(onClick = onOpenSearch),
-                        contentAlignment = Alignment.Center,
+                            .fillMaxWidth()
+                            .heightIn(min = 40.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(
-                            imageVector = IosIcons.Search,
-                            contentDescription = "搜索",
-                            tint = palette.textSecondary,
-                            modifier = Modifier.size(18.dp),
+                        Text(
+                            text = "日均成本",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary,
                         )
+                        val actionBtnSize = if (palette.isVintage) 38.dp else 40.dp
+                        val vintageCircleBorder = if (palette.isVintage) {
+                            Modifier.border(0.8.dp, palette.frameBorderOuter, CircleShape)
+                        } else {
+                            Modifier
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(actionBtnSize)
+                                .clip(CircleShape)
+                                .background(palette.card)
+                                .then(vintageCircleBorder)
+                                .clickable(onClick = onOpenSearch),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = IosIcons.Search,
+                                contentDescription = "搜索",
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
                     }
-                }
                     Spacer(Modifier.size(6.dp))
                     Box(modifier = Modifier.fillMaxWidth()) {
                         AnimatedContent(
                             targetState = state.assetSummary.activeDailyCostCents,
                             transitionSpec = {
-                                fadeIn(EverthingMotion.effectsTween(160)) togetherWith
+                                fadeIn(EverthingMotion.effectsTween(220)) togetherWith
                                     fadeOut(EverthingMotion.microTween())
                             },
                             label = "heroDailyCost",
@@ -212,8 +248,8 @@ fun AssetsScreen(
 
                 AnimatedVisibility(
                     visible = state.attentionItems.isNotEmpty(),
-                    enter = EverthingMotion.expandVertical(),
-                    exit = EverthingMotion.shrinkVertical(),
+                    enter = EverthingMotion.expandVertical(isVintage = palette.isVintage),
+                    exit = EverthingMotion.shrinkVertical(isVintage = palette.isVintage),
                 ) {
                     val warrantyCount = state.attentionItems.count { it.hasWarrantyAlert }
                     val idleCount = state.attentionItems.count { it.hasIdleAlert }
@@ -260,29 +296,74 @@ fun AssetsScreen(
                     }
                 }
             }
-        }
-
-        if (state.filteredItems.isEmpty()) {
-            item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
-                val isCompletelyEmpty = state.allItems.isEmpty()
-                EmptyPlaceholder(
-                    icon = IosIcons.TabAssets,
-                    title = if (isCompletelyEmpty) "暂无物品" else "当前状态下暂无物品",
-                    subtitle = if (isCompletelyEmpty) "点击右下角 + 或分享订单截图快速录入" else null,
-                    actionLabel = if (isCompletelyEmpty) "添加第一件物品" else null,
-                    onAction = if (isCompletelyEmpty) onAddClick else null,
+        },
+    ) { heroHeight ->
+        AnimatedContent(
+            targetState = state.selectedStatusFilter,
+            transitionSpec = {
+                val fromIdx = statuses.indexOf(initialState).coerceAtLeast(0)
+                val toIdx = statuses.indexOf(targetState).coerceAtLeast(0)
+                EverthingMotion.filterContentTransition(
+                    forward = toIdx >= fromIdx,
+                    isVintage = palette.isVintage,
                 )
+            },
+            modifier = Modifier.fillMaxSize(),
+            label = "assetsFilterTransition",
+        ) { targetFilter ->
+            // Compute list per targetFilter so outgoing page keeps its own items during exit
+            val itemsForFilter = remember(targetFilter, state.allItems) {
+                state.allItems
+                    .filter { detail -> targetFilter == null || detail.status == targetFilter }
+                    .sortedByDescending {
+                        it.breakdown.unitCostCents ?: it.breakdown.netCostCents.toDouble()
+                    }
             }
-        } else {
-            // 2-Column 1:1 Square Rounded Asset Cards Grid (clean instant filter updates, zero overlap flicker)
-            items(state.filteredItems, key = { it.item.id }) { detail ->
-                AssetSquareCard(
-                    detail = detail,
-                    imageFile = resolveImage(detail.item.imagePath),
-                    hasAttentionAlert = detail.item.id in state.attentionItemIds,
-                    onClick = { onItemClick(detail) },
-                    onQuickCheckIn = { onQuickCheckIn(detail) },
-                )
+            val filterGridState = gridStateFor(targetFilter)
+
+            LazyVerticalGrid(
+                state = filterGridState,
+                columns = GridCells.Fixed(2),
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(
+                    start = EverthingDimens.ScreenHorizontalPadding,
+                    end = EverthingDimens.ScreenHorizontalPadding,
+                    bottom = bottomPadding,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item(key = "__hero_spacer__", span = { GridItemSpan(maxLineSpan) }) {
+                    Spacer(Modifier.height(heroHeight))
+                }
+
+                if (itemsForFilter.isEmpty()) {
+                    item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
+                        val isCompletelyEmpty = state.allItems.isEmpty()
+                        EmptyPlaceholder(
+                            icon = IosIcons.TabAssets,
+                            title = if (isCompletelyEmpty) "暂无物品" else "当前状态下暂无物品",
+                            subtitle = if (isCompletelyEmpty) "点击右下角 + 或分享订单截图快速录入" else null,
+                            actionLabel = if (isCompletelyEmpty) "添加第一件物品" else null,
+                            onAction = if (isCompletelyEmpty) onAddClick else null,
+                        )
+                    }
+                } else {
+                    items(itemsForFilter, key = { it.item.id }) { detail ->
+                        AssetSquareCard(
+                            detail = detail,
+                            imageFile = resolveImage(detail.item.imagePath),
+                            hasAttentionAlert = detail.item.id in state.attentionItemIds,
+                            onClick = { onItemClick(detail) },
+                            onQuickCheckIn = { onQuickCheckIn(detail) },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = EverthingMotion.gridFadeInTween(isVintage = palette.isVintage),
+                                fadeOutSpec = EverthingMotion.gridFadeOutTween(isVintage = palette.isVintage),
+                                placementSpec = EverthingMotion.gridPlacementSpring(isVintage = palette.isVintage),
+                            ),
+                        )
+                    }
+                }
             }
         }
     }

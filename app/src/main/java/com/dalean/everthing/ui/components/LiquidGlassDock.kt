@@ -107,14 +107,11 @@ fun LiquidGlassBottomBar(
     val indicatorPos = remember { Animatable(selectedIndex.toFloat()) }
     var isDragging by remember { mutableStateOf(false) }
 
-    LaunchedEffect(selectedIndex, isDragging) {
+    LaunchedEffect(selectedIndex, isDragging, palette.isVintage) {
         if (!isDragging) {
             indicatorPos.animateTo(
                 targetValue = selectedIndex.toFloat(),
-                animationSpec = spring(
-                    dampingRatio = 0.84f,
-                    stiffness = 300f,
-                ),
+                animationSpec = EverthingMotion.dockSpring(isVintage = palette.isVintage),
             )
         }
     }
@@ -213,10 +210,7 @@ fun LiquidGlassBottomBar(
                             scope.launch {
                                 indicatorPos.animateTo(
                                     targetValue = targetIdx.toFloat(),
-                                    animationSpec = spring(
-                                        dampingRatio = 0.84f,
-                                        stiffness = 300f,
-                                    ),
+                                    animationSpec = EverthingMotion.dockSpring(isVintage = palette.isVintage),
                                 )
                             }
                         },
@@ -225,10 +219,7 @@ fun LiquidGlassBottomBar(
                             scope.launch {
                                 indicatorPos.animateTo(
                                     targetValue = selectedIndex.toFloat(),
-                                    animationSpec = spring(
-                                        dampingRatio = 0.84f,
-                                        stiffness = 300f,
-                                    ),
+                                    animationSpec = EverthingMotion.dockSpring(isVintage = palette.isVintage),
                                 )
                             }
                         },
@@ -239,8 +230,8 @@ fun LiquidGlassBottomBar(
             val slotWidthPx = constraints.maxWidth.toFloat() / tabs.size
 
             val dragLiftScaleState = animateFloatAsState(
-                targetValue = if (isDragging) 1.06f else 1f,
-                animationSpec = EverthingMotion.snappySpring(),
+                targetValue = if (isDragging) (if (palette.isVintage) 1.03f else 1.06f) else 1f,
+                animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
                 label = "dropletLift",
             )
 

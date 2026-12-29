@@ -485,6 +485,11 @@ fun AssetSearchScreen(
                             onItemClick(detail)
                         },
                         onQuickCheckIn = { onQuickCheckIn(detail) },
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = EverthingMotion.gridFadeInTween(isVintage = palette.isVintage),
+                            fadeOutSpec = EverthingMotion.gridFadeOutTween(isVintage = palette.isVintage),
+                            placementSpec = EverthingMotion.gridPlacementSpring(isVintage = palette.isVintage),
+                        ),
                     )
                 }
             }
@@ -493,7 +498,7 @@ fun AssetSearchScreen(
 }
 
 @Composable
-private fun SearchFilterChip(
+internal fun SearchFilterChip(
     label: String,
     selected: Boolean,
     shape: androidx.compose.ui.graphics.Shape,
