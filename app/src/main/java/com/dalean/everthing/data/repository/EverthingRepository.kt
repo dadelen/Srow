@@ -8,6 +8,7 @@ import com.dalean.everthing.data.model.CalcMode
 import com.dalean.everthing.data.model.CategoryEntity
 import com.dalean.everthing.data.model.ItemEntity
 import com.dalean.everthing.data.model.ItemStatus
+import com.dalean.everthing.data.model.LineageNodeSnapshot
 import com.dalean.everthing.data.model.MaintenanceRecordEntity
 import com.dalean.everthing.data.model.UsageLogEntity
 import com.dalean.everthing.data.model.WishlistItemEntity
@@ -161,8 +162,29 @@ class EverthingRepository(
     suspend fun linkItemsAsLineage(
         orderedItemIds: List<Long>,
         retireActivePredecessors: Boolean = true,
+    ): List<LineageNodeSnapshot> {
+        val snapshots = dao.linkItemsAsLineage(orderedItemIds, retireActivePredecessors)
+        WidgetUpdater.refreshAllAsync(context)
+        return snapshots
+    }
+
+    suspend fun restoreLineageSnapshots(snapshots: List<LineageNodeSnapshot>) {
+        if (snapshots.isEmpty()) return
+        dao.restoreLineageSnapshots(snapshots)
+        WidgetUpdater.refreshAllAsync(context)
+    }
+
+    suspend fun unlinkItemFromLineage(itemId: Long) {
+        dao.unlinkItemFromLineage(itemId)
+        WidgetUpdater.refreshAllAsync(context)
+    }
+
+    suspend fun dissolveLineageChain(
+        itemIds: List<Long>,
+        restoreRetiredToActive: Boolean = false,
     ) {
-        dao.linkItemsAsLineage(orderedItemIds, retireActivePredecessors)
+        if (itemIds.isEmpty()) return
+        dao.dissolveLineageChain(itemIds, restoreRetiredToActive)
         WidgetUpdater.refreshAllAsync(context)
     }
 

@@ -459,10 +459,8 @@ fun AssetSearchScreen(
             if (results.isEmpty()) {
                 item(key = "search_empty", span = { GridItemSpan(maxLineSpan) }) {
                     EmptyPlaceholder(
-                        icon = IosIcons.Search,
-                        title = if (state.allItems.isEmpty()) "暂无物品" else "未找到匹配物品",
-                        subtitle = if (hasCondition) "尝试更换关键词或切换分类" else null,
-                        actionLabel = if (hasCondition) "清空条件" else null,
+                        title = if (state.allItems.isEmpty()) "尚无物品" else "没有匹配的物品",
+                        subtitle = if (hasCondition) "轻点重置筛选" else null,
                         onAction = if (hasCondition) {
                             {
                                 query = ""

@@ -101,6 +101,7 @@ import com.dalean.everthing.ui.components.IosValueRow
 import com.dalean.everthing.ui.components.ItemIconCatalog
 import com.dalean.everthing.ui.components.ItemThumbnail
 import com.dalean.everthing.ui.components.LocalIosSheetDismiss
+import com.dalean.everthing.ui.components.RowAccessory
 import com.dalean.everthing.ui.components.SpecTagChip
 import com.dalean.everthing.ui.components.ToastTone
 import com.dalean.everthing.ui.components.VintageStampShowcaseFrame
@@ -293,7 +294,7 @@ fun AddEditScreen(
     fun applyParsedDraft(draft: ParsedOrderDraft) {
         clearUneditedOcrFields()
         if (draft.ocrFailed || (!draft.hasAnyField && draft.productNameCandidates.isEmpty())) {
-            onShowMessage("未识别出有效订单信息，请手动输入", ToastTone.INFO)
+            onShowMessage("未识别到订单，可手动填写", ToastTone.INFO)
             return
         }
         if (!nameManualEdited) {
@@ -456,7 +457,7 @@ fun AddEditScreen(
                     val res = OrderScreenshotParser.recognizeFromUri(context, uris.first())
                     isOcrProcessing = false
                     res.onSuccess { applyParsedDraft(it) }
-                        .onFailure { onShowMessage("截图识别失败，请手动输入", ToastTone.ERROR) }
+                        .onFailure { onShowMessage("识别失败，可手动填写", ToastTone.ERROR) }
                 }
             }
         }
@@ -953,12 +954,14 @@ fun AddEditScreen(
                     label = "分类",
                     value = currentCategory?.let { CategoryTaxonomy.formatLabel(it.name, subcategory) } ?: "请选择",
                     valueColor = if (currentCategory == null) palette.textTertiary else palette.textSecondary,
+                    accessory = RowAccessory.PICKER,
                     onClick = { showCategoryPicker = true },
                 )
                 IosGroupedDivider()
                 IosValueRow(
                     label = if (kind == EntryKind.ASSET) "购入日期" else "加入日期",
                     value = CostCalculator.formatEpochDay(dateEpochDay),
+                    accessory = RowAccessory.PICKER,
                     onClick = { showDatePicker = true },
                 )
                 IosGroupedDivider()
@@ -1022,6 +1025,7 @@ fun AddEditScreen(
                             label = "质保期",
                             value = warrantyDisplay,
                             valueColor = if (isNoWarranty) palette.textTertiary else palette.textSecondary,
+                            accessory = RowAccessory.PICKER,
                             onClick = { showWarrantySheet = true },
                         )
                     }
@@ -1045,6 +1049,7 @@ fun AddEditScreen(
                             label = "接替旧物",
                             value = selectedPrev?.item?.name ?: "选填",
                             valueColor = if (selectedPrev == null) palette.textTertiary else palette.textSecondary,
+                            accessory = RowAccessory.PICKER,
                             onClick = { showPredecessorPicker = true },
                         )
                         AnimatedVisibility(
@@ -1397,10 +1402,10 @@ private fun SpecTagsSummaryRow(
                     color = if (tags.isEmpty()) palette.textTertiary else palette.textSecondary,
                 )
                 Icon(
-                    imageVector = IosIcons.ChevronRight,
+                    imageVector = IosIcons.CaretUpDown,
                     contentDescription = null,
-                    tint = palette.textTertiary,
-                    modifier = Modifier.size(18.dp),
+                    tint = palette.textTertiary.copy(alpha = 0.75f),
+                    modifier = Modifier.size(14.dp),
                 )
             }
         }
@@ -1632,7 +1637,7 @@ internal fun PredecessorPickerSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "暂无可接替的旧物",
+                        text = "没有可接替的旧物",
                         fontSize = 14.sp,
                         color = palette.textTertiary,
                     )

@@ -11,6 +11,7 @@ import com.dalean.everthing.data.model.CalcMode
 import com.dalean.everthing.data.model.CategoryEntity
 import com.dalean.everthing.data.model.ItemEntity
 import com.dalean.everthing.data.model.ItemStatus
+import com.dalean.everthing.data.model.LineageNodeSnapshot
 import com.dalean.everthing.data.model.MaintenanceRecordEntity
 import com.dalean.everthing.data.model.UsageLogEntity
 import com.dalean.everthing.data.model.WishlistItemEntity
@@ -172,10 +173,19 @@ interface EverthingDao {
     suspend fun linkItemsAsLineage(
         orderedItemIds: List<Long>,
         retireActivePredecessors: Boolean = true,
-    ) {
-        if (orderedItemIds.size < 2) return
+    ): List<LineageNodeSnapshot> {
+        if (orderedItemIds.size < 2) return emptyList()
         val loaded = orderedItemIds.mapNotNull { getItemById(it) }
-        if (loaded.size < 2) return
+        if (loaded.size < 2) return emptyList()
+        val snapshots = loaded.map {
+            LineageNodeSnapshot(
+                itemId = it.id,
+                replacedItemId = it.replacedItemId,
+                status = it.status,
+                resalePrice = it.resalePrice,
+                endDate = it.endDate,
+            )
+        }
         for (i in loaded.indices) {
             val current = loaded[i]
             val prev = if (i > 0) loaded[i - 1] else null
@@ -190,6 +200,58 @@ interface EverthingDao {
                     status = ItemStatus.RETIRED.name,
                     resalePrice = 0L,
                     endDate = next.purchaseDate.coerceAtLeast(updated.purchaseDate),
+                )
+            }
+            if (updated != current) {
+                updateItem(updated)
+            }
+        }
+        return snapshots
+    }
+
+    @Transaction
+    suspend fun restoreLineageSnapshots(snapshots: List<LineageNodeSnapshot>) {
+        for (snap in snapshots) {
+            val current = getItemById(snap.itemId) ?: continue
+            val restored = current.copy(
+                replacedItemId = snap.replacedItemId,
+                status = snap.status,
+                resalePrice = snap.resalePrice,
+                endDate = snap.endDate,
+            )
+            if (restored != current) {
+                updateItem(restored)
+            }
+        }
+    }
+
+    @Transaction
+    suspend fun unlinkItemFromLineage(itemId: Long) {
+        val target = getItemById(itemId) ?: return
+        // Bridge any direct successor to target's predecessor so the remaining chain stays intact
+        relinkReplacedItems(oldPredecessorId = target.id, newPredecessorId = target.replacedItemId)
+        if (target.replacedItemId != null) {
+            updateItem(target.copy(replacedItemId = null))
+        }
+    }
+
+    @Transaction
+    suspend fun dissolveLineageChain(
+        itemIds: List<Long>,
+        restoreRetiredToActive: Boolean = false,
+    ) {
+        for (id in itemIds) {
+            val current = getItemById(id) ?: continue
+            var updated = if (current.replacedItemId != null) {
+                current.copy(replacedItemId = null)
+            } else {
+                current
+            }
+            if (restoreRetiredToActive && updated.status == ItemStatus.RETIRED.name) {
+                updated = updated.copy(
+                    status = ItemStatus.ACTIVE.name,
+                    resalePrice = 0L,
+                    endDate = null,
                 )
             }
             if (updated != current) {

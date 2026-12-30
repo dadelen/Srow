@@ -72,6 +72,7 @@ import com.dalean.everthing.data.model.UsageLogEntity
 import com.dalean.everthing.domain.CostCalculator
 import com.dalean.everthing.domain.WarrantyAndIdleEngine
 import com.dalean.everthing.domain.classification.CategoryTaxonomy
+import com.dalean.everthing.ui.components.AnimatedMoneyText
 import com.dalean.everthing.ui.components.AutoFitText
 import com.dalean.everthing.ui.components.EpochDayPickerDialog
 import com.dalean.everthing.ui.components.Haptics
@@ -85,9 +86,10 @@ import com.dalean.everthing.ui.components.IosSlidingSegmentedControl
 import com.dalean.everthing.ui.components.IosValueRow
 import com.dalean.everthing.ui.components.ItemThumbnail
 import com.dalean.everthing.ui.components.LocalIosSheetDismiss
+import com.dalean.everthing.ui.components.MicroCheckInTextAction
+import com.dalean.everthing.ui.components.RollingNumberText
 import com.dalean.everthing.ui.components.SpecTagChip
 import com.dalean.everthing.ui.components.WrapFlowRow
-import com.dalean.everthing.ui.components.MoneyText
 import com.dalean.everthing.ui.components.StatusPillBadge
 import com.dalean.everthing.ui.components.VintagePostmarkWatermark
 import com.dalean.everthing.ui.components.VintageStampShowcaseFrame
@@ -109,6 +111,7 @@ fun ItemDetailScreen(
     lineageChain: LineageChain? = null,
     onOpenItem: (Long) -> Unit = {},
     onUpgradeItem: () -> Unit = {},
+    onUnlinkFromLineage: () -> Unit = {},
     onBack: () -> Unit,
     onEditItem: () -> Unit,
     onDeleteItem: () -> Unit,
@@ -125,6 +128,7 @@ fun ItemDetailScreen(
     var showAddMaintenance by remember { mutableStateOf(false) }
     var showBackfillUsageSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showUnlinkConfirm by remember { mutableStateOf(false) }
     var pendingDeleteUsageLog by remember { mutableStateOf<UsageLogEntity?>(null) }
     var showAllUsageLogs by remember { mutableStateOf(false) }
 
@@ -268,9 +272,10 @@ fun ItemDetailScreen(
                         color = palette.textPrimary,
                     )
                 } else {
-                    MoneyText(
+                    AnimatedMoneyText(
                         amount = CostCalculator.formatYuanDouble(unit),
                         suffix = if (detail.calcMode == CalcMode.BY_DAY) "/天" else "/次",
+                        numericValue = unit,
                         amountSize = 38.sp,
                         symbolSize = 22.sp,
                         suffixSize = 14.sp,
@@ -295,6 +300,8 @@ fun ItemDetailScreen(
                         label = if (b.netCostCents < 0L) "净收益" else "净成本",
                         value = "¥${CostCalculator.formatYuan(kotlin.math.abs(b.netCostCents))}",
                         valueColor = if (b.netCostCents < 0L) palette.green else palette.textPrimary,
+                        animateNumber = true,
+                        numericValue = kotlin.math.abs(b.netCostCents).toDouble(),
                         modifier = Modifier.weight(1f),
                     )
                     Box(
@@ -307,6 +314,8 @@ fun ItemDetailScreen(
                         label = if (detail.calcMode == CalcMode.BY_DAY) "服役天数" else "使用次数",
                         value = if (detail.calcMode == CalcMode.BY_DAY) "${b.serviceDays}天" else "${b.useCount}次",
                         valueColor = palette.textPrimary,
+                        animateNumber = true,
+                        numericValue = if (detail.calcMode == CalcMode.BY_DAY) b.serviceDays.toDouble() else b.useCount.toDouble(),
                         modifier = Modifier.weight(1f),
                     )
                     Box(
@@ -611,52 +620,52 @@ fun ItemDetailScreen(
                                         style = TextStyle(fontFeatureSettings = "tnum"),
                                     )
                                 }
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Column(
-                                        horizontalAlignment = Alignment.End,
-                                        verticalArrangement = Arrangement.spacedBy(3.dp),
-                                    ) {
+                                Column(
+                                    horizontalAlignment = Alignment.End,
+                                    verticalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        text = "¥${CostCalculator.formatYuanCompact(node.item.purchasePrice)}",
+                                        fontSize = 14.sp,
+                                        lineHeight = 20.sp,
+                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (isCurrent) palette.textPrimary else palette.textSecondary,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        textAlign = TextAlign.End,
+                                        style = TextStyle(fontFeatureSettings = "tnum"),
+                                    )
+                                    node.breakdown.unitCostCents?.let { unit ->
+                                        val suffix = if (node.calcMode == CalcMode.BY_DAY) "/天" else "/次"
                                         Text(
-                                            text = "¥${CostCalculator.formatYuanCompact(node.item.purchasePrice)}",
-                                            fontSize = 14.sp,
-                                            lineHeight = 20.sp,
-                                            fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = if (isCurrent) palette.textPrimary else palette.textSecondary,
+                                            text = "¥${CostCalculator.formatYuanDoubleCompact(unit)}$suffix",
+                                            fontSize = 12.sp,
+                                            lineHeight = 16.sp,
+                                            color = palette.textTertiary,
                                             maxLines = 1,
                                             softWrap = false,
                                             textAlign = TextAlign.End,
                                             style = TextStyle(fontFeatureSettings = "tnum"),
                                         )
-                                        node.breakdown.unitCostCents?.let { unit ->
-                                            val suffix = if (node.calcMode == CalcMode.BY_DAY) "/天" else "/次"
-                                            Text(
-                                                text = "¥${CostCalculator.formatYuanDoubleCompact(unit)}$suffix",
-                                                fontSize = 12.sp,
-                                                lineHeight = 16.sp,
-                                                color = palette.textTertiary,
-                                                maxLines = 1,
-                                                softWrap = false,
-                                                textAlign = TextAlign.End,
-                                                style = TextStyle(fontFeatureSettings = "tnum"),
-                                            )
-                                        }
-                                    }
-                                    Spacer(Modifier.width(4.dp))
-                                    Box(
-                                        modifier = Modifier.width(15.dp),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        if (!isCurrent) {
-                                            Icon(
-                                                imageVector = IosIcons.ChevronRight,
-                                                contentDescription = "查看详情",
-                                                tint = palette.textTertiary,
-                                                modifier = Modifier.size(15.dp),
-                                            )
-                                        }
                                     }
                                 }
                             }
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            Text(
+                                text = "移出此换代链",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.textTertiary,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { showUnlinkConfirm = true }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                            )
                         }
                     }
                 }
@@ -707,18 +716,11 @@ fun ItemDetailScreen(
                                         .clickable { showBackfillUsageSheet = true }
                                         .padding(horizontal = 10.dp, vertical = 6.dp),
                                 )
-                                Text(
-                                    text = "+1",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = palette.textPrimary,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            Haptics.click(view)
-                                            onAddUsageLog(CostCalculator.todayEpochDay(), null)
-                                        }
-                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                MicroCheckInTextAction(
+                                    onClick = {
+                                        Haptics.click(view)
+                                        onAddUsageLog(CostCalculator.todayEpochDay(), null)
+                                    },
                                 )
                             }
                         }
@@ -749,7 +751,7 @@ fun ItemDetailScreen(
                                         modifier = Modifier.size(17.dp),
                                     )
                                     Text(
-                                        text = "记录第一次使用",
+                                        text = "记一次使用",
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = palette.textPrimary,
@@ -763,7 +765,7 @@ fun ItemDetailScreen(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        text = "暂无使用记录",
+                                        text = "还没记过使用",
                                         fontSize = 14.sp,
                                         color = palette.textTertiary,
                                     )
@@ -1004,8 +1006,8 @@ fun ItemDetailScreen(
                                     Icon(
                                         imageVector = IosIcons.ChevronRight,
                                         contentDescription = null,
-                                        tint = palette.textTertiary,
-                                        modifier = Modifier.size(16.dp),
+                                        tint = palette.textTertiary.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(14.dp),
                                     )
                                 }
                             }
@@ -1090,6 +1092,16 @@ fun ItemDetailScreen(
             onDismiss = { showDeleteConfirm = false },
         )
     }
+
+    if (showUnlinkConfirm) {
+        IosConfirmSheet(
+            title = "将「${detail.item.name}」移出此换代链？（仅解除换代关系，不会删除物品本身）",
+            confirmText = "移出换代链",
+            isDestructive = true,
+            onConfirm = onUnlinkFromLineage,
+            onDismiss = { showUnlinkConfirm = false },
+        )
+    }
 }
 
 @Composable
@@ -1124,6 +1136,8 @@ private fun MetricStripCell(
     label: String,
     value: String,
     valueColor: Color,
+    animateNumber: Boolean = false,
+    numericValue: Double? = null,
     onClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -1154,18 +1168,30 @@ private fun MetricStripCell(
             horizontalArrangement = Arrangement.Center,
             modifier = Modifier.padding(horizontal = 4.dp),
         ) {
-            AutoFitText(
-                text = value,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = valueColor,
-            )
+            if (animateNumber) {
+                RollingNumberText(
+                    text = value,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = valueColor,
+                    numericValue = numericValue,
+                    autoFit = true,
+                )
+            } else {
+                AutoFitText(
+                    text = value,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = valueColor,
+                )
+            }
             if (onClick != null) {
+                Spacer(Modifier.width(2.dp))
                 Icon(
-                    imageVector = IosIcons.ChevronRight,
+                    imageVector = IosIcons.CaretUpDown,
                     contentDescription = "修改状态",
-                    tint = palette.textTertiary,
-                    modifier = Modifier.size(15.dp),
+                    tint = palette.textTertiary.copy(alpha = 0.72f),
+                    modifier = Modifier.size(13.dp),
                 )
             }
         }

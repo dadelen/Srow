@@ -14,6 +14,7 @@ import com.dalean.everthing.data.model.ItemAttention
 import com.dalean.everthing.data.model.ItemStatus
 import com.dalean.everthing.data.model.ItemWithDetails
 import com.dalean.everthing.data.model.LineageChain
+import com.dalean.everthing.data.model.LineageNodeSnapshot
 import com.dalean.everthing.data.model.LineageSuggestion
 import com.dalean.everthing.data.model.MaintenanceRecordEntity
 import com.dalean.everthing.data.model.MonthlySpend
@@ -224,7 +225,11 @@ class MainViewModel(
         }
 
         val lineageChains = LineageCalculator.buildChains(allItems, today)
-        val lineageSuggestions = LineageCalculator.findSuggestedLineages(allItems, lineageChains)
+        val lineageSuggestions = LineageCalculator.findSuggestedLineages(
+            allItems = allItems,
+            existingChains = lineageChains,
+            dismissedKeys = settings.dismissedLineageSuggestionKeys,
+        )
         val wishlistRealityChecks = db.wishlists.mapNotNull { w ->
             RealityCheckCalculator.evaluate(w, allItems, lineageChains)?.let { w.id to it }
         }.toMap()
@@ -354,11 +359,49 @@ class MainViewModel(
     fun linkItemsAsLineage(
         orderedItemIds: List<Long>,
         retireActivePredecessors: Boolean = true,
+        onDone: (List<LineageNodeSnapshot>) -> Unit = {},
+    ) {
+        viewModelScope.launch {
+            val snapshots = repository.linkItemsAsLineage(orderedItemIds, retireActivePredecessors)
+            onDone(snapshots)
+        }
+    }
+
+    fun restoreLineageSnapshots(snapshots: List<LineageNodeSnapshot>, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.restoreLineageSnapshots(snapshots)
+            onDone()
+        }
+    }
+
+    fun unlinkItemFromLineage(itemId: Long, onDone: () -> Unit = {}) {
+        viewModelScope.launch {
+            repository.unlinkItemFromLineage(itemId)
+            onDone()
+        }
+    }
+
+    fun dissolveLineageChain(
+        itemIds: List<Long>,
+        subcategory: String? = null,
+        restoreRetiredToActive: Boolean = false,
         onDone: () -> Unit = {},
     ) {
         viewModelScope.launch {
-            repository.linkItemsAsLineage(orderedItemIds, retireActivePredecessors)
+            repository.dissolveLineageChain(itemIds, restoreRetiredToActive)
+            // Prevent a freshly dissolved chain from immediately re-appearing as a suggestion
+            subcategory?.trim()?.takeIf { it.isNotEmpty() }?.let { sub ->
+                settingsStore.dismissLineageSuggestionKey(
+                    LineageCalculator.suggestionFingerprint(sub, itemIds)
+                )
+            }
             onDone()
+        }
+    }
+
+    fun dismissLineageSuggestion(key: String) {
+        viewModelScope.launch {
+            settingsStore.dismissLineageSuggestionKey(key)
         }
     }
 

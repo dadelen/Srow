@@ -118,6 +118,16 @@ data class LineageSuggestion(
     val key: String,
     val displayTitle: String,
     val items: List<ItemWithDetails>, // chronological: oldest -> newest
+    val reason: String = "",
+    val confidenceScore: Int = 0,
+)
+
+data class LineageNodeSnapshot(
+    val itemId: Long,
+    val replacedItemId: Long?,
+    val status: String,
+    val resalePrice: Long,
+    val endDate: Long?,
 )
 
 data class ParsedOrderDraft(

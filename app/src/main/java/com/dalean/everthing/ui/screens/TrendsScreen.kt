@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -32,8 +34,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -78,9 +84,15 @@ import com.dalean.everthing.data.model.MonthlySpend
 import com.dalean.everthing.domain.CostCalculator
 import com.dalean.everthing.ui.MainUiState
 import com.dalean.everthing.ui.components.IosCard
+import com.dalean.everthing.ui.components.IosGroupedDivider
 import com.dalean.everthing.ui.components.IosIcons
+import com.dalean.everthing.ui.components.IosModalSheet
 import com.dalean.everthing.ui.components.IosSlidingSegmentedControl
+import com.dalean.everthing.ui.components.IosSwitch
+import com.dalean.everthing.ui.components.LocalIosSheetDismiss
+import com.dalean.everthing.ui.components.AnimatedMoneyText
 import com.dalean.everthing.ui.components.MoneyText
+import com.dalean.everthing.ui.components.RollingNumberText
 import com.dalean.everthing.ui.components.vintagePaperBackground
 import com.dalean.everthing.ui.theme.EverthingDimens
 import com.dalean.everthing.ui.theme.EverthingMotion
@@ -97,12 +109,17 @@ fun TrendsScreen(
     onToggleChainRoot: ((Long) -> Unit)? = null,
     hasPlayedChartEntry: Boolean = false,
     onChartEntryPlayed: () -> Unit = {},
-    onLinkLineageSuggestion: (LineageSuggestion) -> Unit = {},
+    onLinkLineageSuggestion: (LineageSuggestion, List<Long>) -> Unit = { _, _ -> },
+    onDismissLineageSuggestion: (LineageSuggestion) -> Unit = {},
+    onUnlinkItemFromLineage: (ItemWithDetails) -> Unit = {},
+    onDissolveLineageChain: (LineageChain, Boolean) -> Unit = { _, _ -> },
 ) {
     val palette = LocalEverthingPalette.current
     var chartTab by remember { mutableIntStateOf(0) } // 0 = 月度, 1 = 分类
     var rankingTab by remember { mutableIntStateOf(0) } // 0 = 最值好物, 1 = 后续支出榜
     var localExpandedRoots by remember { mutableStateOf(expandedChainRoots) }
+    var managingChain by remember { mutableStateOf<LineageChain?>(null) }
+    var confirmingSuggestion by remember { mutableStateOf<LineageSuggestion?>(null) }
     val activeExpandedRoots = if (onToggleChainRoot != null) expandedChainRoots else localExpandedRoots
 
     val bestValueItems = remember(state.allItems) {
@@ -157,8 +174,9 @@ fun TrendsScreen(
                     )
                 }
                 Spacer(Modifier.height(4.dp))
-                MoneyText(
+                AnimatedMoneyText(
                     amount = CostCalculator.formatYuanCompact(state.assetSummary.totalSpentCents),
+                    numericValue = state.assetSummary.totalSpentCents.toDouble(),
                     amountSize = 36.sp,
                     symbolSize = 22.sp,
                     fontWeight = FontWeight.Bold,
@@ -173,6 +191,7 @@ fun TrendsScreen(
                     HeroMetricCell(
                         label = "后续支出",
                         value = "¥${CostCalculator.formatYuanCompact(state.assetSummary.totalMaintenanceCents)}",
+                        numericValue = state.assetSummary.totalMaintenanceCents.toDouble(),
                         modifier = Modifier.weight(1f),
                     )
                     Box(
@@ -184,6 +203,7 @@ fun TrendsScreen(
                     HeroMetricCell(
                         label = "二手回血",
                         value = "¥${CostCalculator.formatYuanCompact(state.assetSummary.totalResaleCents)}",
+                        numericValue = state.assetSummary.totalResaleCents.toDouble(),
                         modifier = Modifier.weight(1f),
                     )
                     Box(
@@ -195,6 +215,7 @@ fun TrendsScreen(
                     HeroMetricCell(
                         label = "解毒省下",
                         value = "¥${CostCalculator.formatYuanCompact(state.wishlistSummary.droppedSavedCents)}",
+                        numericValue = state.wishlistSummary.droppedSavedCents.toDouble(),
                         valueColor = palette.green,
                         modifier = Modifier.weight(1f),
                     )
@@ -237,7 +258,7 @@ fun TrendsScreen(
                     } else {
                         if (state.categorySpends.isEmpty()) {
                             Text(
-                                text = "暂无分类开销数据",
+                                text = "还没有分类开销",
                                 fontSize = 13.sp,
                                 color = palette.textSecondary,
                                 modifier = Modifier.padding(vertical = 16.dp),
@@ -342,6 +363,7 @@ fun TrendsScreen(
                                         }
                                     },
                                     onItemClick = onItemClick,
+                                    onManageChain = { managingChain = chain },
                                 )
                             }
                         }
@@ -363,46 +385,94 @@ fun TrendsScreen(
                                     if (idx > 0) {
                                         HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
                                     }
-                                    Row(
+                                    Column(
                                         modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
                                     ) {
-                                        Column(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .padding(end = 12.dp),
-                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Text(
-                                                text = "${suggestion.displayTitle} · ${suggestion.items.size} 代",
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = palette.textPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
-                                            Text(
-                                                text = suggestion.items.joinToString(" → ") { it.item.name },
-                                                fontSize = 12.sp,
-                                                color = palette.textSecondary,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis,
-                                            )
+                                            Row(
+                                                modifier = Modifier.weight(1f),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            ) {
+                                                Text(
+                                                    text = "${suggestion.displayTitle} · ${suggestion.items.size} 代",
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = palette.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                if (suggestion.reason.isNotBlank()) {
+                                                    Text(
+                                                        text = suggestion.reason,
+                                                        fontSize = 11.sp,
+                                                        color = palette.textSecondary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .background(palette.secondaryContainer.copy(alpha = 0.72f))
+                                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    )
+                                                }
+                                            }
                                         }
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(CircleShape)
-                                                .background(palette.accent)
-                                                .clickable { onLinkLineageSuggestion(suggestion) }
-                                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                        Text(
+                                            text = suggestion.items.joinToString(" → ") { it.item.name },
+                                            fontSize = 12.5.sp,
+                                            lineHeight = 18.sp,
+                                            color = palette.textSecondary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                            verticalAlignment = Alignment.CenterVertically,
                                         ) {
-                                            Text(
-                                                text = "一键串联",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = palette.onAccent,
-                                            )
+                                            val btnShape = RoundedCornerShape(if (palette.isVintage) 8.dp else 10.dp)
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(btnShape)
+                                                    .background(palette.secondaryContainer.copy(alpha = 0.65f))
+                                                    .clickable { onDismissLineageSuggestion(suggestion) }
+                                                    .padding(horizontal = 11.dp, vertical = 6.dp),
+                                            ) {
+                                                Text(
+                                                    text = "不是换代",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = palette.textSecondary,
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(btnShape)
+                                                    .background(if (palette.isVintage) palette.stampAccent else palette.accent)
+                                                    .clickable {
+                                                        if (suggestion.items.size > 2) {
+                                                            confirmingSuggestion = suggestion
+                                                        } else {
+                                                            onLinkLineageSuggestion(
+                                                                suggestion,
+                                                                suggestion.items.map { it.item.id },
+                                                            )
+                                                        }
+                                                    }
+                                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (suggestion.items.size > 2) "选择并串联" else "串联",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = if (palette.isVintage) Color(0xFFFAF6EC) else palette.onAccent,
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -442,7 +512,7 @@ fun TrendsScreen(
                     Column {
                         if (list.isEmpty()) {
                             Text(
-                                text = if (tab == 0) "暂无可排行的物品" else "暂无产生后续支出的物品",
+                                text = if (tab == 0) "还没有上榜物品" else "还没有后续支出",
                                 fontSize = 13.sp,
                                 color = palette.textSecondary,
                                 modifier = Modifier.padding(vertical = 12.dp),
@@ -526,12 +596,39 @@ fun TrendsScreen(
             }
         }
     }
+
+    managingChain?.let { chain ->
+        ManageLineageChainSheet(
+            chain = chain,
+            onUnlinkNode = { node ->
+                onUnlinkItemFromLineage(node)
+                managingChain = null
+            },
+            onDissolveChain = { restoreRetired ->
+                onDissolveLineageChain(chain, restoreRetired)
+                managingChain = null
+            },
+            onDismiss = { managingChain = null },
+        )
+    }
+
+    confirmingSuggestion?.let { suggestion ->
+        ConfirmLineageSuggestionSheet(
+            suggestion = suggestion,
+            onConfirm = { orderedIds ->
+                onLinkLineageSuggestion(suggestion, orderedIds)
+                confirmingSuggestion = null
+            },
+            onDismiss = { confirmingSuggestion = null },
+        )
+    }
 }
 
 @Composable
 private fun HeroMetricCell(
     label: String,
     value: String,
+    numericValue: Double? = null,
     valueColor: Color = LocalEverthingPalette.current.textPrimary,
     modifier: Modifier = Modifier,
 ) {
@@ -547,14 +644,14 @@ private fun HeroMetricCell(
             color = palette.textSecondary,
             maxLines = 1,
         )
-        Text(
+        RollingNumberText(
             text = value,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             color = valueColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            style = TextStyle(fontFeatureSettings = "tnum"),
+            numericValue = numericValue,
+            autoFit = true,
+            minScale = 0.72f,
         )
     }
 }
@@ -992,13 +1089,14 @@ private fun LineageLedgerBlock(
     isExpanded: Boolean,
     onToggleExpand: () -> Unit,
     onItemClick: (ItemWithDetails) -> Unit,
+    onManageChain: () -> Unit,
 ) {
     val palette = LocalEverthingPalette.current
     val haptic = LocalHapticFeedback.current
     val resaleTextColor = palette.green
     val chevronRotationState = animateFloatAsState(
-        targetValue = if (isExpanded) 90f else 0f,
-        animationSpec = EverthingMotion.snappySpring(),
+        targetValue = if (isExpanded) 180f else 0f,
+        animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
         label = "lineageChevronRot",
     )
 
@@ -1069,19 +1167,19 @@ private fun LineageLedgerBlock(
             }
             Spacer(Modifier.width(6.dp))
             Icon(
-                imageVector = IosIcons.ChevronRight,
+                imageVector = IosIcons.ChevronDown,
                 contentDescription = if (isExpanded) "收起换代明细" else "展开换代明细",
-                tint = palette.textTertiary,
+                tint = palette.textTertiary.copy(alpha = 0.72f),
                 modifier = Modifier
-                    .size(18.dp)
+                    .size(14.dp)
                     .graphicsLayer { rotationZ = chevronRotationState.value },
             )
         }
 
         AnimatedVisibility(
             visible = isExpanded,
-            enter = EverthingMotion.expandVertical(),
-            exit = EverthingMotion.shrinkVertical(),
+            enter = EverthingMotion.expandVertical(isVintage = palette.isVintage),
+            exit = EverthingMotion.shrinkVertical(isVintage = palette.isVintage),
         ) {
             Column(
                 modifier = Modifier
@@ -1206,42 +1304,341 @@ private fun LineageLedgerBlock(
                                 style = TextStyle(fontFeatureSettings = "tnum"),
                             )
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(
+                            horizontalAlignment = Alignment.End,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            MoneyText(
+                                amount = CostCalculator.formatYuanCompact(node.item.purchasePrice),
+                                amountSize = 14.sp,
+                                symbolSize = 10.sp,
+                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                                color = palette.textPrimary,
+                            )
+                            node.breakdown.unitCostCents?.let { unit ->
+                                val suffix = if (node.calcMode == CalcMode.BY_DAY) "/天" else "/次"
+                                Text(
+                                    text = "¥${CostCalculator.formatYuanDoubleCompact(unit)}$suffix",
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp,
+                                    color = palette.textTertiary,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    textAlign = TextAlign.End,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    Text(
+                        text = "管理 / 解除换代",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textTertiary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onManageChain)
+                            .padding(horizontal = 8.dp, vertical = 5.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ManageLineageChainSheet(
+    chain: LineageChain,
+    onUnlinkNode: (ItemWithDetails) -> Unit,
+    onDissolveChain: (Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalEverthingPalette.current
+    val hasRetired = remember(chain) { chain.items.any { it.status == ItemStatus.RETIRED } }
+    var restoreRetiredToActive by remember(chain) { mutableStateOf(false) }
+
+    IosModalSheet(
+        onDismissRequest = onDismiss,
+        containerColor = palette.background,
+    ) {
+        val dismissAnd = LocalIosSheetDismiss.current ?: { it() }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "管理「${chain.displayTitle}」换代链",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary,
+                )
+                Text(
+                    text = "以下操作仅解除换代关联，不会删除任何物品记录。",
+                    fontSize = 13.sp,
+                    color = palette.textSecondary,
+                )
+            }
+
+            IosCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = EverthingDimens.SheetCardRadius,
+                contentPadding = PaddingValues(0.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    chain.items.forEachIndexed { idx, node ->
+                        if (idx > 0) IosGroupedDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
                             Column(
-                                horizontalAlignment = Alignment.End,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp),
                             ) {
-                                MoneyText(
-                                    amount = CostCalculator.formatYuanCompact(node.item.purchasePrice),
-                                    amountSize = 14.sp,
-                                    symbolSize = 10.sp,
-                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                                Text(
+                                    text = "第 ${idx + 1} 代 · ${node.item.name}",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
                                     color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
-                                node.breakdown.unitCostCents?.let { unit ->
-                                    val suffix = if (node.calcMode == CalcMode.BY_DAY) "/天" else "/次"
-                                    Text(
-                                        text = "¥${CostCalculator.formatYuanDoubleCompact(unit)}$suffix",
-                                        fontSize = 11.sp,
-                                        lineHeight = 15.sp,
-                                        color = palette.textTertiary,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        textAlign = TextAlign.End,
-                                        style = TextStyle(fontFeatureSettings = "tnum"),
-                                    )
-                                }
+                                Text(
+                                    text = "${CostCalculator.formatEpochDay(node.item.purchaseDate)} · ${node.status.label}",
+                                    fontSize = 12.sp,
+                                    color = palette.textSecondary,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
                             }
-                            Spacer(Modifier.width(4.dp))
-                            Icon(
-                                imageVector = IosIcons.ChevronRight,
-                                contentDescription = "查看详情",
-                                tint = palette.textTertiary,
-                                modifier = Modifier.size(14.dp),
+                            Text(
+                                text = "移出",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.red,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(palette.redTint)
+                                    .clickable {
+                                        dismissAnd { onUnlinkNode(node) }
+                                    }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
                             )
                         }
                     }
                 }
+            }
+
+            if (hasRetired) {
+                IosCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = EverthingDimens.SheetCardRadius,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "将已退役旧物恢复为服役中",
+                                fontSize = 14.sp,
+                                color = palette.textPrimary,
+                            )
+                            Text(
+                                text = "解散时一并恢复因误合并而被退役的物品",
+                                fontSize = 12.sp,
+                                color = palette.textSecondary,
+                            )
+                        }
+                        IosSwitch(
+                            checked = restoreRetiredToActive,
+                            onCheckedChange = { restoreRetiredToActive = it },
+                        )
+                    }
+                }
+            }
+
+            Button(
+                onClick = { dismissAnd { onDissolveChain(restoreRetiredToActive) } },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(if (palette.isVintage) 10.dp else 14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = palette.redTint,
+                    contentColor = palette.red,
+                ),
+            ) {
+                Text(
+                    text = "解散整条换代链",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ConfirmLineageSuggestionSheet(
+    suggestion: LineageSuggestion,
+    onConfirm: (List<Long>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalEverthingPalette.current
+    var selectedIds by remember(suggestion.key) {
+        mutableStateOf(suggestion.items.map { it.item.id }.toSet())
+    }
+    val orderedSelected = suggestion.items
+        .filter { it.item.id in selectedIds }
+        .map { it.item.id }
+
+    IosModalSheet(
+        onDismissRequest = onDismiss,
+        containerColor = palette.background,
+    ) {
+        val dismissAnd = LocalIosSheetDismiss.current ?: { it() }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 8.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "勾选要串联的「${suggestion.displayTitle}」",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary,
+                )
+                Text(
+                    text = "将按购入时间从旧到新串联，至少选择 2 件。",
+                    fontSize = 13.sp,
+                    color = palette.textSecondary,
+                )
+            }
+            IosCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = EverthingDimens.SheetCardRadius,
+                contentPadding = PaddingValues(0.dp),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    suggestion.items.forEachIndexed { idx, detail ->
+                        if (idx > 0) IosGroupedDivider()
+                        val checked = detail.item.id in selectedIds
+                        val checkColor = if (palette.isVintage) palette.stampAccent else palette.accent
+                        val checkFg = if (palette.isVintage) Color(0xFFFAF6EC) else palette.onAccent
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedIds = if (checked) {
+                                        selectedIds - detail.item.id
+                                    } else {
+                                        selectedIds + detail.item.id
+                                    }
+                                }
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(20.dp)
+                                    .clip(CircleShape)
+                                    .then(
+                                        if (checked) {
+                                            Modifier.background(checkColor)
+                                        } else {
+                                            Modifier.border(1.2.dp, palette.textTertiary.copy(alpha = 0.5f), CircleShape)
+                                        }
+                                    ),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (checked) {
+                                    Icon(
+                                        imageVector = IosIcons.Check,
+                                        contentDescription = null,
+                                        tint = checkFg,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                Text(
+                                    text = detail.item.name,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${CostCalculator.formatEpochDay(detail.item.purchaseDate)} · ¥${CostCalculator.formatYuanCompact(detail.item.purchasePrice)} · ${detail.status.label}",
+                                    fontSize = 12.sp,
+                                    color = palette.textSecondary,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Button(
+                onClick = { dismissAnd { onConfirm(orderedSelected) } },
+                enabled = orderedSelected.size >= 2,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(if (palette.isVintage) 10.dp else 14.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (palette.isVintage) palette.stampAccent else palette.accent,
+                    contentColor = if (palette.isVintage) Color(0xFFFAF6EC) else palette.onAccent,
+                ),
+            ) {
+                Text(
+                    text = "串联已选 ${orderedSelected.size} 件",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
             }
         }
     }

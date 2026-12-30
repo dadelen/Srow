@@ -120,7 +120,7 @@ class CheckInWidgetConfigActivity : ComponentActivity() {
 
                     if (loaded && countItems.isEmpty()) {
                         EmptyPlaceholder(
-                            title = "暂无按次计费物品",
+                            title = "还没有按次计费物品",
                         )
                     } else {
                         IosCard(

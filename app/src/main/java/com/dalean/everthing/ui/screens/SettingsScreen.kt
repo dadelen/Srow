@@ -121,6 +121,7 @@ import com.dalean.everthing.ui.components.IosSlidingSegmentedControl
 import com.dalean.everthing.ui.components.IosSwitch
 import com.dalean.everthing.ui.components.IosValueRow
 import com.dalean.everthing.ui.components.LocalIosSheetDismiss
+import com.dalean.everthing.ui.components.RowAccessory
 import com.dalean.everthing.ui.components.SegmentedItem
 import com.dalean.everthing.ui.components.ToastTone
 import com.dalean.everthing.ui.components.vintagePaperBackground
@@ -327,12 +328,14 @@ fun SettingsScreen(
                     IosValueRow(
                         label = "心愿冷静期",
                         value = "${state.settings.defaultCooldownDays} 天",
+                        accessory = RowAccessory.PICKER,
                         onClick = { showCooldownSheet = true },
                     )
                     IosGroupedDivider()
                     IosValueRow(
                         label = "分类管理",
                         value = "${state.categories.size} 个",
+                        accessory = RowAccessory.CHEVRON,
                         onClick = { showCategoryManageSheet = true },
                     )
                     IosGroupedDivider()
@@ -432,12 +435,14 @@ fun SettingsScreen(
                     IosValueRow(
                         label = "导出备份",
                         value = "",
+                        accessory = RowAccessory.NONE,
                         onClick = onExportBackupClick,
                     )
                     IosGroupedDivider()
                     IosValueRow(
                         label = "导入恢复",
                         value = "",
+                        accessory = RowAccessory.NONE,
                         onClick = onImportBackupClick,
                     )
                 }
@@ -513,8 +518,8 @@ fun SettingsScreen(
                                         Icon(
                                             imageVector = IosIcons.ChevronRight,
                                             contentDescription = null,
-                                            tint = palette.textTertiary,
-                                            modifier = Modifier.size(18.dp),
+                                            tint = palette.textTertiary.copy(alpha = 0.72f),
+                                            modifier = Modifier.size(14.dp),
                                         )
                                     }
                                 }
@@ -1890,7 +1895,7 @@ private fun DailyCostTierRuleSheet(
                 color = palette.textPrimary,
             )
             Text(
-                text = "开启后，单件物品仍按实际服役天数计算日均，但未满对应价格阶梯天数的新购在役物品暂不计入顶部总日均，避免首日拉高均值；关闭后，所有在役物品立即按实际日均计入总日均。",
+                text = "新购物品未满对应天数前，暂不计入顶部总日均（单件日均照常计算）。关闭后立即全部计入。",
                 fontSize = 13.sp,
                 lineHeight = 19.sp,
                 color = palette.textSecondary,

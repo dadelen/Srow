@@ -18,7 +18,9 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
@@ -114,6 +116,39 @@ object EverthingMotion {
 
     fun chartGrowthTween(isVintage: Boolean = false): TweenSpec<Float> =
         tween(durationMillis = if (isVintage) 360 else 400, easing = IosEase)
+
+    /**
+     * Vertical rolling transition for individual digits (NumberFlow-inspired).
+     * Increasing values roll upward (old exits top, new enters bottom);
+     * decreasing values roll downward (old exits bottom, new enters top).
+     */
+    fun digitRollTransition(
+        increasing: Boolean,
+        isVintage: Boolean = false,
+    ): ContentTransform {
+        val enterDuration = if (isVintage) 240 else 280
+        val exitDuration = if (isVintage) 170 else 200
+        val travelFraction = if (isVintage) 0.78f else 0.92f
+        val enterSlide = slideInVertically(
+            animationSpec = tween(durationMillis = enterDuration, easing = IosEase),
+        ) { fullHeight ->
+            val offset = (fullHeight * travelFraction).toInt().coerceAtLeast(1)
+            if (increasing) offset else -offset
+        }
+        val exitSlide = slideOutVertically(
+            animationSpec = tween(durationMillis = exitDuration, easing = FastOut),
+        ) { fullHeight ->
+            val offset = (fullHeight * travelFraction).toInt().coerceAtLeast(1)
+            if (increasing) -offset else offset
+        }
+        return ContentTransform(
+            targetContentEnter = enterSlide + fadeIn(tween(enterDuration - 40, easing = FastOut)),
+            initialContentExit = exitSlide + fadeOut(tween(exitDuration - 20, easing = FastOut)),
+            sizeTransform = SizeTransform(clip = true) { _, _ ->
+                spatialSpring(isVintage = isVintage, visibilityThreshold = IntSize.VisibilityThreshold)
+            },
+        )
+    }
 
     fun <T> effectsTween(durationMillis: Int = DURATION_FAST): TweenSpec<T> =
         tween(durationMillis = durationMillis, easing = FastOut)

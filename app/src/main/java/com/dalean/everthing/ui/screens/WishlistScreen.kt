@@ -12,18 +12,22 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -61,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dalean.everthing.data.model.CalcMode
@@ -73,7 +78,8 @@ import com.dalean.everthing.domain.LineageCalculator
 import com.dalean.everthing.domain.RealityCheckResult
 import com.dalean.everthing.domain.classification.CategoryTaxonomy
 import com.dalean.everthing.ui.MainUiState
-import com.dalean.everthing.ui.components.EmptyPlaceholder
+import com.dalean.everthing.ui.components.AnimatedMoneyText
+import com.dalean.everthing.ui.components.BlankStampSlotCard
 import com.dalean.everthing.ui.components.EpochDayPickerDialog
 import com.dalean.everthing.ui.components.IosCard
 import com.dalean.everthing.ui.components.IosConfirmSheet
@@ -86,6 +92,7 @@ import com.dalean.everthing.ui.components.IosValueRow
 import com.dalean.everthing.ui.components.ItemThumbnail
 import com.dalean.everthing.ui.components.LocalIosSheetDismiss
 import com.dalean.everthing.ui.components.MoneyText
+import com.dalean.everthing.ui.components.RollingNumberText
 import com.dalean.everthing.ui.components.ScrollLinkedHeroLayout
 import com.dalean.everthing.ui.components.SegmentedItem
 import com.dalean.everthing.ui.components.SpecTagChip
@@ -94,8 +101,10 @@ import com.dalean.everthing.ui.components.vintagePaperBackground
 import com.dalean.everthing.ui.theme.EverthingDimens
 import com.dalean.everthing.ui.theme.EverthingMotion
 import com.dalean.everthing.ui.theme.LocalEverthingPalette
+import com.dalean.everthing.ui.theme.iosPressScale
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.roundToInt
 
 @Composable
 fun WishlistScreen(
@@ -229,19 +238,19 @@ fun WishlistScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Bottom,
                     ) {
-                        MoneyText(
+                        AnimatedMoneyText(
                             amount = CostCalculator.formatYuanCompact(state.wishlistSummary.pendingTotalCents),
+                            numericValue = state.wishlistSummary.pendingTotalCents.toDouble(),
                             amountSize = 36.sp,
                             symbolSize = 22.sp,
                             fontWeight = FontWeight.Bold,
                         )
-                        Text(
+                        RollingNumberText(
                             text = "已解毒省 ¥${CostCalculator.formatYuanCompact(state.wishlistSummary.droppedSavedCents)}",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium,
                             color = if (state.wishlistSummary.droppedSavedCents > 0L) palette.green else palette.textTertiary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            numericValue = state.wishlistSummary.droppedSavedCents.toDouble(),
                             modifier = Modifier.padding(bottom = 4.dp),
                         )
                     }
@@ -296,16 +305,14 @@ fun WishlistScreen(
                 if (itemsForFilter.isEmpty()) {
                     item(key = "empty") {
                         val isPendingDefaultEmpty = targetFilter == WishlistStatus.PENDING
-                        EmptyPlaceholder(
-                            icon = IosIcons.TabWishlist,
+                        BlankStampSlotCard(
                             title = when (targetFilter) {
-                                WishlistStatus.PENDING -> "暂无心愿"
-                                WishlistStatus.PURCHASED -> "暂无已拔草记录"
-                                WishlistStatus.DROPPED -> "暂无已解毒记录"
+                                WishlistStatus.PENDING -> "此刻无所求"
+                                WishlistStatus.PURCHASED -> "尚无拔草"
+                                WishlistStatus.DROPPED -> "尚无解毒"
                             },
-                            subtitle = if (isPendingDefaultEmpty) "先记入心愿冷静几天，避免冲动消费" else null,
-                            actionLabel = if (isPendingDefaultEmpty) "记下第一个心愿" else null,
-                            onAction = if (isPendingDefaultEmpty) onAddClick else null,
+                            hint = if (isPendingDefaultEmpty) "轻点暂存一件" else null,
+                            onClick = if (isPendingDefaultEmpty) onAddClick else null,
                         )
                     }
                 } else {
@@ -494,18 +501,21 @@ internal fun WishlistItemActionSheets(
                                 estimatedPriceCents = entry.wishlist.estimatedPrice,
                                 realityCheck = state.wishlistRealityChecks[entry.wishlist.id],
                             )
+                            val convertBtnInteraction = remember { MutableInteractionSource() }
                             Button(
                                 onClick = { isConverting = true },
+                                interactionSource = convertBtnInteraction,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(50.dp),
+                                    .height(50.dp)
+                                    .iosPressScale(convertBtnInteraction, pressedScale = 0.97f),
                                 shape = RoundedCornerShape(14.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = palette.accent,
                                     contentColor = palette.onAccent,
                                 ),
                             ) {
-                                Text("已拔草 · 转入资产", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                Text("转入资产", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             }
                             IosCard(
                                 modifier = Modifier.fillMaxWidth(),
@@ -513,7 +523,7 @@ internal fun WishlistItemActionSheets(
                                 contentPadding = PaddingValues(0.dp),
                             ) {
                                 IosValueRow(
-                                    label = "一键解毒（不买了）",
+                                    label = "不买了",
                                     value = "",
                                     onClick = {
                                         dismissAnd {
@@ -895,58 +905,82 @@ private fun RealityCheckCard(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            AnimatedContent(
-                targetState = projectedCents,
-                transitionSpec = {
-                    fadeIn(EverthingMotion.effectsTween(150)) togetherWith
-                        fadeOut(EverthingMotion.microTween())
-                },
-                label = "realityProjectedDaily",
-            ) { cents ->
-                MoneyText(
-                    amount = CostCalculator.formatYuanDouble(cents),
-                    suffix = "/天",
-                    amountSize = 18.sp,
-                    symbolSize = 12.sp,
-                    suffixSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
+            AnimatedMoneyText(
+                amount = CostCalculator.formatYuanDouble(projectedCents),
+                suffix = "/天",
+                numericValue = projectedCents,
+                amountSize = 18.sp,
+                symbolSize = 12.sp,
+                suffixSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+            )
         }
         Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        val haptic = LocalHapticFeedback.current
+        val indicatorIndex by animateFloatAsState(
+            targetValue = selectedIdx.toFloat(),
+            animationSpec = EverthingMotion.segmentSpring(isVintage = palette.isVintage),
+            label = "realityPillSlide",
+        )
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(30.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(palette.secondaryContainer)
+                .padding(2.dp),
         ) {
-            presets.forEachIndexed { idx, (label, _) ->
-                val active = idx == selectedIdx
-                val pillBg by animateColorAsState(
-                    targetValue = if (active) palette.accent else palette.secondaryContainer,
-                    animationSpec = EverthingMotion.effectsTween(160),
-                    label = "realityPillBg_$idx",
-                )
-                val pillFg by animateColorAsState(
-                    targetValue = if (active) palette.onAccent else palette.textSecondary,
-                    animationSpec = EverthingMotion.effectsTween(160),
-                    label = "realityPillFg_$idx",
-                )
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(pillBg)
-                        .clickable { selectedIdx = idx }
-                        .padding(vertical = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        fontSize = 11.sp,
-                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                        color = pillFg,
-                        maxLines = 1,
-                        softWrap = false,
+            val slotCount = presets.size.coerceAtLeast(1)
+            val slotWidth = maxWidth / slotCount
+            val slotWidthPx = constraints.maxWidth.toFloat() / slotCount
+
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset((indicatorIndex * slotWidthPx).roundToInt(), 0) }
+                    .width(slotWidth)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(palette.accent),
+            )
+
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                presets.forEachIndexed { idx, (label, _) ->
+                    val active = idx == selectedIdx
+                    val pillInteraction = remember { MutableInteractionSource() }
+                    val pillFg by animateColorAsState(
+                        targetValue = if (active) palette.onAccent else palette.textSecondary,
+                        animationSpec = EverthingMotion.effectsTween(160),
+                        label = "realityPillFg_$idx",
                     )
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .iosPressScale(pillInteraction, pressedScale = 0.94f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(
+                                interactionSource = pillInteraction,
+                                indication = null,
+                            ) {
+                                if (selectedIdx != idx) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    selectedIdx = idx
+                                }
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = pillFg,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
                 }
             }
         }

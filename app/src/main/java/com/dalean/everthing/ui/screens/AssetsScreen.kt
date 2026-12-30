@@ -67,7 +67,8 @@ import com.dalean.everthing.data.model.ItemStatus
 import com.dalean.everthing.data.model.ItemWithDetails
 import com.dalean.everthing.domain.CostCalculator
 import com.dalean.everthing.ui.MainUiState
-import com.dalean.everthing.ui.components.EmptyPlaceholder
+import com.dalean.everthing.ui.components.AnimatedMoneyText
+import com.dalean.everthing.ui.components.BlankStampSlotCard
 import com.dalean.everthing.ui.components.IosCard
 import com.dalean.everthing.ui.components.IosGroupedDivider
 import com.dalean.everthing.ui.components.IosIcons
@@ -76,11 +77,14 @@ import com.dalean.everthing.ui.components.IosSlidingSegmentedControl
 import com.dalean.everthing.ui.components.ItemIconCatalog
 import com.dalean.everthing.ui.components.ItemThumbnail
 import com.dalean.everthing.ui.components.LocalIosSheetDismiss
+import com.dalean.everthing.ui.components.MicroCheckInButton
 import com.dalean.everthing.ui.components.MoneyText
 import com.dalean.everthing.ui.components.ScrollLinkedHeroLayout
 import com.dalean.everthing.ui.components.SegmentedItem
 import com.dalean.everthing.ui.components.StatusPillBadge
+import com.dalean.everthing.ui.components.VintageDaysPostmarkBadge
 import com.dalean.everthing.ui.components.VintagePostmarkWatermark
+import com.dalean.everthing.ui.components.VintageTicketPriceRibbon
 import com.dalean.everthing.ui.components.WrapFlowRow
 import com.dalean.everthing.ui.components.vintageImageColorFilter
 import com.dalean.everthing.ui.components.vintagePaperBackground
@@ -210,23 +214,15 @@ fun AssetsScreen(
                     }
                     Spacer(Modifier.size(6.dp))
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        AnimatedContent(
-                            targetState = state.assetSummary.activeDailyCostCents,
-                            transitionSpec = {
-                                fadeIn(EverthingMotion.effectsTween(220)) togetherWith
-                                    fadeOut(EverthingMotion.microTween())
-                            },
-                            label = "heroDailyCost",
-                        ) { cents ->
-                            MoneyText(
-                                amount = CostCalculator.formatYuanDoubleCompact(cents),
-                                suffix = "/天",
-                                amountSize = 36.sp,
-                                symbolSize = 21.sp,
-                                suffixSize = 14.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
+                        AnimatedMoneyText(
+                            amount = CostCalculator.formatYuanDoubleCompact(state.assetSummary.activeDailyCostCents),
+                            suffix = "/天",
+                            numericValue = state.assetSummary.activeDailyCostCents,
+                            amountSize = 36.sp,
+                            symbolSize = 21.sp,
+                            suffixSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
                         if (palette.isVintage) {
                             VintagePostmarkWatermark(
                                 modifier = Modifier
@@ -288,8 +284,8 @@ fun AssetsScreen(
                                 Icon(
                                     imageVector = IosIcons.ChevronRight,
                                     contentDescription = "查看待关注物品",
-                                    tint = palette.textTertiary,
-                                    modifier = Modifier.size(16.dp),
+                                    tint = palette.textTertiary.copy(alpha = 0.72f),
+                                    modifier = Modifier.size(14.dp),
                                 )
                             }
                         }
@@ -340,12 +336,17 @@ fun AssetsScreen(
                 if (itemsForFilter.isEmpty()) {
                     item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
                         val isCompletelyEmpty = state.allItems.isEmpty()
-                        EmptyPlaceholder(
-                            icon = IosIcons.TabAssets,
-                            title = if (isCompletelyEmpty) "暂无物品" else "当前状态下暂无物品",
-                            subtitle = if (isCompletelyEmpty) "点击右下角 + 或分享订单截图快速录入" else null,
-                            actionLabel = if (isCompletelyEmpty) "添加第一件物品" else null,
-                            onAction = if (isCompletelyEmpty) onAddClick else null,
+                        val slotTitle = when {
+                            isCompletelyEmpty -> "留白一格"
+                            targetFilter == ItemStatus.ACTIVE -> "尚无在役"
+                            targetFilter == ItemStatus.SOLD -> "尚无售出"
+                            targetFilter == ItemStatus.RETIRED -> "尚无退役"
+                            else -> "留白一格"
+                        }
+                        BlankStampSlotCard(
+                            title = slotTitle,
+                            hint = if (isCompletelyEmpty) "轻点收纳入册" else null,
+                            onClick = if (isCompletelyEmpty) onAddClick else null,
                         )
                     }
                 } else {
@@ -468,8 +469,8 @@ private fun AttentionItemsSheet(
                         Icon(
                             imageVector = IosIcons.ChevronRight,
                             contentDescription = null,
-                            tint = palette.textTertiary,
-                            modifier = Modifier.size(16.dp),
+                            tint = palette.textTertiary.copy(alpha = 0.72f),
+                            modifier = Modifier.size(14.dp),
                         )
                     }
                 }
@@ -567,36 +568,17 @@ internal fun AssetSquareCard(
 
             // Unclipped 40dp top-right check-in button for active BY_COUNT items
             if (detail.calcMode == CalcMode.BY_COUNT && detail.status == ItemStatus.ACTIVE) {
-                val plusInteraction = remember { MutableInteractionSource() }
-                Box(
+                MicroCheckInButton(
+                    onClick = onQuickCheckIn,
+                    buttonSize = 26.dp,
+                    touchSize = 40.dp,
+                    iconSize = 15.dp,
+                    containerColor = palette.secondaryContainer,
+                    iconTint = palette.textPrimary,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 2.dp, end = 2.dp)
-                        .size(40.dp)
-                        .iosPressScale(plusInteraction, pressedScale = 0.86f)
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = plusInteraction,
-                            indication = null,
-                            onClick = onQuickCheckIn,
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .background(palette.secondaryContainer),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = IosIcons.Add,
-                            contentDescription = "使用+1",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(15.dp),
-                        )
-                    }
-                }
+                        .padding(top = 2.dp, end = 2.dp),
+                )
             }
 
             Column(
@@ -711,10 +693,16 @@ private fun VintageAssetStampCard(
         ItemIconCatalog.assetUriFor(detail.item.iconKey)
     }
     val bands = palette.stampBandColors
-    val bandColor = bands[((detail.item.id.toInt() and 0x7FFFFFFF) % bands.size)].copy(
-        alpha = if (isArchived) 0.88f else 1f,
+    val ticketColor = bands[((detail.item.id.toInt() and 0x7FFFFFFF) % bands.size)].copy(
+        alpha = if (isArchived) 0.86f else 1f,
     )
-    val bandTextColor = Color(0xFFFAF6EC).copy(alpha = if (isArchived) 0.90f else 1f)
+    val ticketTextColor = Color(0xFFFAF6EC).copy(alpha = if (isArchived) 0.90f else 1f)
+    // Authentic sepia/brown letterpress ink for borders & circular postmark
+    val pressInkColor = if (palette.isDark) {
+        Color(0xFFCBB89E).copy(alpha = if (isArchived) 0.72f else 0.92f)
+    } else {
+        Color(0xFF634C38).copy(alpha = if (isArchived) 0.72f else 0.92f)
+    }
     val interactionSource = remember { MutableInteractionSource() }
     val progressText = if (detail.calcMode == CalcMode.BY_COUNT) {
         "${detail.breakdown.useCount}次"
@@ -724,7 +712,7 @@ private fun VintageAssetStampCard(
 
     Box(
         modifier = modifier
-            .aspectRatio(0.86f)
+            .aspectRatio(0.83f)
             .iosPressScale(interactionSource, pressedScale = 0.975f)
             .vintageStampPaperSurface(
                 paperColor = palette.card,
@@ -734,11 +722,11 @@ private fun VintageAssetStampCard(
                 toothPitch = 10.5.dp,
             )
             .vintageStampInnerFrame(
-                bandColor = bandColor,
-                progressTextLength = progressText.length,
-                hasAttentionAlert = hasAttentionAlert,
-                inset = 11.dp,
-                notch = 6.dp,
+                inkColor = pressInkColor,
+                paperColor = palette.card,
+                inset = 10.dp,
+                bottomInset = 22.dp,
+                seed = detail.item.id.toInt(),
             )
             .clickable(
                 interactionSource = interactionSource,
@@ -746,92 +734,44 @@ private fun VintageAssetStampCard(
                 onClick = onClick,
             ),
     ) {
-        // Top-left days/count label nestled in the frame break
-        Row(
+        // Top-left circular ink postmark with days/count & wavy cancellation lines
+        VintageDaysPostmarkBadge(
+            text = progressText,
+            animateCount = if (detail.calcMode == CalcMode.BY_COUNT && detail.status == ItemStatus.ACTIVE) {
+                detail.breakdown.useCount
+            } else {
+                null
+            },
+            inkColor = pressInkColor,
+            paperColor = palette.card,
+            hasAttentionAlert = hasAttentionAlert,
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(start = 13.dp, top = 7.dp, end = 42.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            when {
-                detail.calcMode == CalcMode.BY_COUNT && detail.status == ItemStatus.ACTIVE -> {
-                    AnimatedContent(
-                        targetState = detail.breakdown.useCount,
-                        transitionSpec = {
-                            (slideInVertically(EverthingMotion.effectsTween(160)) { it / 2 } + fadeIn(EverthingMotion.effectsTween(140))) togetherWith
-                                (slideOutVertically(EverthingMotion.effectsTween(120)) { -it / 2 } + fadeOut(EverthingMotion.microTween()))
-                        },
-                        label = "stampUseCountTick",
-                    ) { count ->
-                        Text(
-                            text = "${count}次",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.textSecondary,
-                            style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-                        )
-                    }
-                }
-                else -> {
-                    Text(
-                        text = progressText,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.textSecondary,
-                        style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
-                    )
-                }
-            }
-            if (hasAttentionAlert) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(palette.amber),
-                )
-            }
-        }
+                .padding(start = 7.dp, top = 6.dp),
+        )
 
         // Top-right +1 quick check-in button for active BY_COUNT items
         if (detail.calcMode == CalcMode.BY_COUNT && detail.status == ItemStatus.ACTIVE) {
-            val plusInteraction = remember { MutableInteractionSource() }
-            Box(
+            MicroCheckInButton(
+                onClick = onQuickCheckIn,
+                buttonSize = 24.dp,
+                touchSize = 36.dp,
+                iconSize = 13.dp,
+                containerColor = palette.card,
+                iconTint = ticketColor,
+                borderColor = ticketColor.copy(alpha = 0.72f),
+                borderWidth = 0.9.dp,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 6.dp, end = 6.dp)
-                    .size(36.dp)
-                    .iosPressScale(plusInteraction, pressedScale = 0.86f)
-                    .clip(CircleShape)
-                    .clickable(
-                        interactionSource = plusInteraction,
-                        indication = null,
-                        onClick = onQuickCheckIn,
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(24.dp)
-                        .clip(CircleShape)
-                        .background(palette.card)
-                        .border(0.9.dp, bandColor.copy(alpha = 0.7f), CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = IosIcons.Add,
-                        contentDescription = "使用+1",
-                        tint = bandColor,
-                        modifier = Modifier.size(13.dp),
-                    )
-                }
-            }
+                    .padding(top = 6.dp, end = 6.dp),
+            )
         }
 
+        // Clean paper middle stage (no background clutter) + name + bottom straddling serrated ticket
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 15.dp, end = 15.dp, top = 26.dp, bottom = 15.dp)
+                .padding(start = 14.dp, end = 14.dp, top = 46.dp, bottom = 9.dp)
                 .semantics(mergeDescendants = true) {},
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -846,7 +786,7 @@ private fun VintageAssetStampCard(
                 if (isRealPhoto) {
                     Box(
                         modifier = Modifier
-                            .size(68.dp)
+                            .size(66.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(palette.secondaryContainer.copy(alpha = 0.4f))
                             .border(0.6.dp, palette.hairline, RoundedCornerShape(10.dp)),
@@ -864,7 +804,7 @@ private fun VintageAssetStampCard(
                         model = model,
                         contentDescription = null,
                         modifier = Modifier
-                            .sizeIn(maxWidth = 70.dp, maxHeight = 70.dp)
+                            .sizeIn(maxWidth = 68.dp, maxHeight = 68.dp)
                             .fillMaxSize(),
                         contentScale = ContentScale.Fit,
                         colorFilter = vintageFilter,
@@ -877,7 +817,7 @@ private fun VintageAssetStampCard(
             Text(
                 text = detail.item.name,
                 fontSize = 13.5.sp,
-                fontWeight = FontWeight.Medium,
+                fontWeight = FontWeight.SemiBold,
                 color = palette.textPrimary.copy(alpha = contentAlpha),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -885,25 +825,24 @@ private fun VintageAssetStampCard(
 
             Spacer(Modifier.height(6.dp))
 
-            // Vintage colored bottom price ribbon inside the stamp inner frame
-            Box(
+            // Centered serrated vintage ticket plaque straddling the bottom double border
+            VintageTicketPriceRibbon(
+                ticketColor = ticketColor,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(27.dp)
-                    .background(bandColor),
-                contentAlignment = Alignment.Center,
+                    .fillMaxWidth(0.76f)
+                    .height(26.dp),
             ) {
                 when (detail.calcMode) {
                     CalcMode.BY_DAY -> {
                         MoneyText(
                             amount = CostCalculator.formatYuanDoubleCompact(detail.breakdown.dailyCostCents),
                             suffix = "/天",
-                            amountSize = 15.5.sp,
-                            symbolSize = 11.5.sp,
-                            suffixSize = 10.5.sp,
+                            amountSize = 14.5.sp,
+                            symbolSize = 10.5.sp,
+                            suffixSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = bandTextColor,
-                            suffixColor = bandTextColor.copy(alpha = 0.88f),
+                            color = ticketTextColor,
+                            suffixColor = ticketTextColor.copy(alpha = 0.88f),
                         )
                     }
                     CalcMode.BY_COUNT -> {
@@ -911,20 +850,20 @@ private fun VintageAssetStampCard(
                         if (unit == null) {
                             Text(
                                 text = "尚未使用",
-                                fontSize = 12.5.sp,
+                                fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = bandTextColor,
+                                color = ticketTextColor,
                             )
                         } else {
                             MoneyText(
                                 amount = CostCalculator.formatYuanDoubleCompact(unit),
                                 suffix = "/次",
-                                amountSize = 15.5.sp,
-                                symbolSize = 11.5.sp,
-                                suffixSize = 10.5.sp,
+                                amountSize = 14.5.sp,
+                                symbolSize = 10.5.sp,
+                                suffixSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = bandTextColor,
-                                suffixColor = bandTextColor.copy(alpha = 0.88f),
+                                color = ticketTextColor,
+                                suffixColor = ticketTextColor.copy(alpha = 0.88f),
                             )
                         }
                     }

@@ -83,7 +83,7 @@ class WarrantyIdleAndRealityCheckTest {
             today,
         )
         assertEquals(2, reminders.size)
-        assertTrue(reminders.all { it.body.contains("检查一下是否存在产品问题") })
+        assertTrue(reminders.all { it.body.contains("质保还剩") })
     }
 
     @Test

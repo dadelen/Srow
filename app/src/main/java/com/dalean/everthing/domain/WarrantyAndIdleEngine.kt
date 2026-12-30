@@ -147,7 +147,7 @@ object WarrantyAndIdleEngine {
                         dedupKey = dedupKey,
                         notificationId = dedupKey.hashCode(),
                         title = "${item.name} 质保快到期",
-                        body = "购入快满 $durationLabel（剩 ${warranty.daysRemaining} 天），如在质保内可检查一下是否存在产品问题",
+                        body = "购入快满 $durationLabel，质保还剩 ${warranty.daysRemaining} 天",
                         itemId = item.id,
                     )
                 )
@@ -161,8 +161,8 @@ object WarrantyAndIdleEngine {
                     "当前单次 ¥${CostCalculator.formatYuanDouble(it)}"
                 } ?: "尚未打卡使用"
                 val body = when (idle.stage) {
-                    IdleStage.DAY_60 -> "$unitText，已 60 天未打卡，可复盘使用频率或考虑出二手"
-                    IdleStage.DAY_90 -> "$unitText，已满 90 天未打卡，闲置越久贬值越快，建议复盘或出二手"
+                    IdleStage.DAY_60 -> "$unitText，已 60 天未使用"
+                    IdleStage.DAY_90 -> "$unitText，已闲置 90 天"
                 }
                 out.add(
                     ReminderNotification(

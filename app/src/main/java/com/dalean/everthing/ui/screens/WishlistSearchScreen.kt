@@ -470,10 +470,8 @@ fun WishlistSearchScreen(
             if (results.isEmpty()) {
                 item(key = "wish_search_empty") {
                     EmptyPlaceholder(
-                        icon = IosIcons.Search,
-                        title = if (state.allWishlists.isEmpty()) "暂无心愿" else "未找到匹配心愿",
-                        subtitle = if (hasCondition) "尝试更换关键词或切换分类" else null,
-                        actionLabel = if (hasCondition) "清空条件" else null,
+                        title = if (state.allWishlists.isEmpty()) "此刻无所求" else "没有匹配的心愿",
+                        subtitle = if (hasCondition) "轻点重置筛选" else null,
                         onAction = if (hasCondition) {
                             {
                                 query = ""

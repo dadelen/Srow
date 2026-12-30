@@ -642,6 +642,7 @@ private fun EverthingAppRoot(
                                 }
                             },
                             onMarkDropped = { entry ->
+                                Haptics.success(view)
                                 viewModel.markWishlistDropped(entry.wishlist)
                                 scope.launch {
                                     snackbarHostState.currentSnackbarData?.dismiss()
@@ -676,18 +677,54 @@ private fun EverthingAppRoot(
                             onItemClick = { detail ->
                                 pushRoute(OverlayRoute.ItemDetail(detail.item.id))
                             },
-                            onLinkLineageSuggestion = { suggestion ->
+                            onLinkLineageSuggestion = { suggestion, orderedIds ->
                                 Haptics.success(view)
                                 viewModel.linkItemsAsLineage(
-                                    orderedItemIds = suggestion.items.map { it.item.id },
+                                    orderedItemIds = orderedIds,
                                     retireActivePredecessors = true,
-                                ) {
-                                    trendsExpandedChains = trendsExpandedChains + suggestion.items.first().item.id
+                                ) { snapshots ->
+                                    orderedIds.firstOrNull()?.let { rootId ->
+                                        trendsExpandedChains = trendsExpandedChains + rootId
+                                    }
+                                    scope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        val res = snackbarHostState.showIosToast(
+                                            message = "已关联「${suggestion.displayTitle}」共 ${orderedIds.size} 代",
+                                            tone = ToastTone.SUCCESS,
+                                            actionLabel = if (snapshots.isNotEmpty()) "撤销" else null,
+                                        )
+                                        if (res == SnackbarResult.ActionPerformed && snapshots.isNotEmpty()) {
+                                            viewModel.restoreLineageSnapshots(snapshots)
+                                        }
+                                    }
+                                }
+                            },
+                            onDismissLineageSuggestion = { suggestion ->
+                                viewModel.dismissLineageSuggestion(suggestion.key)
+                            },
+                            onUnlinkItemFromLineage = { detail ->
+                                viewModel.unlinkItemFromLineage(detail.item.id) {
                                     scope.launch {
                                         snackbarHostState.currentSnackbarData?.dismiss()
                                         snackbarHostState.showIosToast(
-                                            "已串联「${suggestion.displayTitle}」${suggestion.items.size} 代换代链",
-                                            ToastTone.SUCCESS,
+                                            "已将「${detail.item.name}」移出换代链",
+                                            ToastTone.INFO,
+                                        )
+                                    }
+                                }
+                            },
+                            onDissolveLineageChain = { chain, restoreRetired ->
+                                viewModel.dissolveLineageChain(
+                                    itemIds = chain.items.map { it.item.id },
+                                    subcategory = chain.subcategoryLabel,
+                                    restoreRetiredToActive = restoreRetired,
+                                ) {
+                                    trendsExpandedChains = trendsExpandedChains - chain.rootId
+                                    scope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        snackbarHostState.showIosToast(
+                                            "已解散「${chain.displayTitle}」换代链",
+                                            ToastTone.INFO,
                                         )
                                     }
                                 }
@@ -972,6 +1009,17 @@ private fun EverthingAppRoot(
                                                     predecessorItem = detail,
                                                 )
                                             )
+                                        },
+                                        onUnlinkFromLineage = {
+                                            viewModel.unlinkItemFromLineage(detail.item.id) {
+                                                scope.launch {
+                                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                                    snackbarHostState.showIosToast(
+                                                        "已将「${detail.item.name}」移出换代链",
+                                                        ToastTone.INFO,
+                                                    )
+                                                }
+                                            }
                                         },
                                         onBack = { popLayer(layer) },
                                         onEditItem = {

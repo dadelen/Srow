@@ -169,7 +169,7 @@ fun BatchOcrScreen(
                 if (parsed.ocrFailed || (!parsed.hasAnyField && parsed.productNameCandidates.isEmpty())) {
                     drafts[i] = current.copy(
                         status = BatchDraftStatus.FAILED,
-                        errorHint = "未识别出有效订单信息，可手动填写或跳过",
+                        errorHint = "未识别到订单，可手动填写或跳过",
                     )
                 } else {
                     val resolvedName = parsed.name?.takeIf { it.isNotBlank() }?.take(40).orEmpty()
@@ -272,7 +272,7 @@ fun BatchOcrScreen(
         }
         if (added > 0) {
             Haptics.success(view)
-            val msg = if (invalid > 0) "已入库 $added 件，另有 $invalid 条需补全信息" else "已全部入库 $added 件"
+            val msg = if (invalid > 0) "已添加 $added 件，另有 $invalid 条需补全信息" else "已全部添加 $added 件"
             onShowMessage(msg, ToastTone.SUCCESS)
         } else if (invalid > 0) {
             Haptics.click(view)
@@ -384,8 +384,8 @@ fun BatchOcrScreen(
                     )
                     val subtitle = when {
                         parsingCount > 0 -> "正在识别 ${totalCount - parsingCount + 1} / $totalCount…"
-                        allHandled -> "已完成 · 入库 $savedCount · 跳过 $skippedCount"
-                        else -> "待确认 $pendingCount · 已入库 $savedCount"
+                        allHandled -> "已完成 · 已添加 $savedCount · 跳过 $skippedCount"
+                        else -> "待确认 $pendingCount · 已添加 $savedCount"
                     }
                     Text(
                         text = subtitle,
@@ -542,7 +542,7 @@ fun BatchOcrScreen(
 
     if (showDiscardConfirm) {
         IosConfirmSheet(
-            title = "还有 ${pendingCount + parsingCount} 张截图未确认入库，确定退出吗？",
+            title = "还有 ${pendingCount + parsingCount} 张截图未保存，确定退出吗？",
             confirmText = "退出",
             isDestructive = true,
             onConfirm = onClose,
@@ -606,7 +606,7 @@ private fun BatchOcrDraftCard(
                             overflow = TextOverflow.Ellipsis,
                         )
                         val meta = if (draft.status == BatchDraftStatus.SAVED) {
-                            "已入库 · ¥${draft.priceText}"
+                            "已添加 · ¥${draft.priceText}"
                         } else {
                             "已跳过"
                         }
@@ -899,9 +899,9 @@ private fun BatchOcrDraftCard(
                         modifier = Modifier.weight(1f),
                     )
                     Icon(
-                        imageVector = IosIcons.ChevronRight,
+                        imageVector = IosIcons.CaretUpDown,
                         contentDescription = null,
-                        tint = palette.textTertiary,
+                        tint = palette.textTertiary.copy(alpha = 0.75f),
                         modifier = Modifier.size(13.dp),
                     )
                 }

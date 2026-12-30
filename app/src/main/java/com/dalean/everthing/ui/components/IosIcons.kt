@@ -103,27 +103,35 @@ object IosIcons {
         )
     }
 
-    // caret-right (bold)
+    // caret-right (regular — fine & understated at 13-15dp)
     val ChevronRight: ImageVector by lazy {
         phosphorIcon(
             "ChevronRight",
-            "M184.49,136.49l-80,80a12,12,0,0,1-17-17L159,128,87.51,56.49a12,12,0,1,1,17-17l80,80A12,12,0,0,1,184.49,136.49Z",
+            "M181.66,133.66l-80,80a8,8,0,0,1-11.32-11.32L164.69,128,90.34,53.66a8,8,0,0,1,11.32-11.32l80,80A8,8,0,0,1,181.66,133.66Z",
         )
     }
 
-    // caret-up (bold)
+    // caret-up (regular)
     val ChevronUp: ImageVector by lazy {
         phosphorIcon(
             "ChevronUp",
-            "M216.49,168.49a12,12,0,0,1-17,0L128,97,56.49,168.49a12,12,0,0,1-17-17l80-80a12,12,0,0,1,17,0l80,80A12,12,0,0,1,216.49,168.49Z",
+            "M213.66,165.66a8,8,0,0,1-11.32,0L128,91.31,53.66,165.66a8,8,0,0,1-11.32-11.32l80-80a8,8,0,0,1,11.32,0l80,80A8,8,0,0,1,213.66,165.66Z",
         )
     }
 
-    // caret-down (bold)
+    // caret-down (regular)
     val ChevronDown: ImageVector by lazy {
         phosphorIcon(
             "ChevronDown",
-            "M216.49,104.49l-80,80a12,12,0,0,1-17,0l-80-80a12,12,0,0,1,17-17L128,159l71.51-71.52a12,12,0,0,1,17,17Z",
+            "M213.66,101.66l-80,80a8,8,0,0,1-11.32,0l-80-80A8,8,0,0,1,53.66,90.34L128,164.69l74.34-74.35a8,8,0,0,1,11.32,11.32Z",
+        )
+    }
+
+    // caret-up-down (regular — iOS pop-up picker indicator)
+    val CaretUpDown: ImageVector by lazy {
+        phosphorIcon(
+            "CaretUpDown",
+            "M181.66,170.34a8,8,0,0,1,0,11.32l-48,48a8,8,0,0,1-11.32,0l-48-48a8,8,0,0,1,11.32-11.32L128,212.69l42.34-42.35A8,8,0,0,1,181.66,170.34Zm-96-84.68L128,43.31l42.34,42.35a8,8,0,0,0,11.32-11.32l-48-48a8,8,0,0,0-11.32,0l-48,48A8,8,0,0,0,85.66,85.66Z",
         )
     }
 

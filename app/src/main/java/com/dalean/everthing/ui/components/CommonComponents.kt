@@ -6,6 +6,7 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -86,7 +87,9 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -96,13 +99,19 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -123,6 +132,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.toggleableState
@@ -155,6 +166,7 @@ import com.dalean.everthing.data.model.CategoryEntity
 import com.dalean.everthing.ui.theme.EverthingDimens
 import com.dalean.everthing.ui.theme.EverthingMotion
 import com.dalean.everthing.ui.theme.LocalEverthingPalette
+import com.dalean.everthing.ui.theme.iosPressScale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -590,6 +602,13 @@ fun IosToastHost(
                 ToastTone.ERROR -> IosIcons.WarningCircle to palette.red
                 ToastTone.INFO -> IosIcons.Info to palette.amber
             }
+            val iconPopScale = remember(data) { Animatable(0.6f) }
+            LaunchedEffect(data) {
+                iconPopScale.animateTo(
+                    targetValue = 1f,
+                    animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
+                )
+            }
 
             Row(
                 modifier = Modifier
@@ -627,7 +646,13 @@ fun IosToastHost(
                     imageVector = statusIcon,
                     contentDescription = null,
                     tint = statusTint,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier
+                        .size(18.dp)
+                        .graphicsLayer {
+                            val s = iconPopScale.value
+                            scaleX = s
+                            scaleY = s
+                        },
                 )
                 Text(
                     text = data.visuals.message,
@@ -857,11 +882,45 @@ fun IosCard(
 @Composable
 fun IosGroupedDivider(modifier: Modifier = Modifier) {
     val palette = LocalEverthingPalette.current
-    HorizontalDivider(
-        modifier = modifier.padding(start = 16.dp),
-        thickness = 0.5.dp,
-        color = palette.hairline,
-    )
+    if (!palette.isVintage) {
+        HorizontalDivider(
+            modifier = modifier.padding(start = 16.dp),
+            thickness = 0.5.dp,
+            color = palette.hairline,
+        )
+    } else {
+        val inkColor = palette.hairline
+        val breakColor = palette.card.copy(alpha = 0.34f)
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 12.dp)
+                .height(0.8.dp)
+                .drawWithCache {
+                    val strokeW = 0.7.dp.toPx()
+                    val breakEffect = PathEffect.dashPathEffect(
+                        floatArrayOf(1.0.dp.toPx(), 13.dp.toPx(), 0.8.dp.toPx(), 21.dp.toPx()),
+                        3.dp.toPx(),
+                    )
+                    onDrawBehind {
+                        val y = size.height * 0.5f
+                        drawLine(
+                            color = inkColor,
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = strokeW,
+                        )
+                        drawLine(
+                            color = breakColor,
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = strokeW,
+                            pathEffect = breakEffect,
+                        )
+                    }
+                },
+        )
+    }
 }
 
 @Composable
@@ -921,12 +980,19 @@ fun IosFormInputRow(
     }
 }
 
+enum class RowAccessory {
+    CHEVRON,
+    PICKER,
+    NONE,
+}
+
 @Composable
 fun IosValueRow(
     label: String,
     value: String,
     onClick: (() -> Unit)? = null,
     showChevron: Boolean = onClick != null,
+    accessory: RowAccessory = if (showChevron) RowAccessory.CHEVRON else RowAccessory.NONE,
     valueColor: Color = LocalEverthingPalette.current.textSecondary,
     singleLineValue: Boolean = true,
     modifier: Modifier = Modifier,
@@ -950,7 +1016,7 @@ fun IosValueRow(
         Row(
             modifier = Modifier.weight(1f),
             verticalAlignment = if (singleLineValue) Alignment.CenterVertically else Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+            horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.End),
         ) {
             if (value.isNotEmpty()) {
                 Text(
@@ -963,13 +1029,24 @@ fun IosValueRow(
                     modifier = Modifier.weight(1f, fill = false),
                 )
             }
-            if (showChevron) {
-                Icon(
-                    imageVector = IosIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = palette.textTertiary,
-                    modifier = Modifier.size(18.dp),
-                )
+            when (accessory) {
+                RowAccessory.CHEVRON -> {
+                    Icon(
+                        imageVector = IosIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = palette.textTertiary.copy(alpha = 0.72f),
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                RowAccessory.PICKER -> {
+                    Icon(
+                        imageVector = IosIcons.CaretUpDown,
+                        contentDescription = null,
+                        tint = palette.textTertiary.copy(alpha = 0.75f),
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                RowAccessory.NONE -> Unit
             }
         }
     }
@@ -1130,6 +1207,707 @@ fun MoneyText(
             text = displayText,
             maxLines = 1,
             softWrap = false,
+        )
+    }
+}
+
+private val DisplayNumberRegex = Regex("""(-?\d[\d,]*(?:\.\d+)?)\s*([万亿])?""")
+private val RollingTextSplitRegex = Regex("""^(.*?)(-?)(\d[\d,]*)(?:\.(\d+))?(.*)$""")
+
+private class RollingDirectionRef(var lastValue: Double)
+
+private fun parseDisplayNumber(text: String): Double? {
+    val match = DisplayNumberRegex.find(text) ?: return null
+    val raw = match.groupValues[1].replace(",", "").toDoubleOrNull() ?: return null
+    return when (match.groupValues[2]) {
+        "万" -> raw * 10_000.0
+        "亿" -> raw * 100_000_000.0
+        else -> raw
+    }
+}
+
+@Composable
+private fun rememberRollingDirection(numericValue: Double?): Boolean {
+    val resolved = numericValue ?: 0.0
+    val ref = remember { RollingDirectionRef(resolved) }
+    return remember(resolved) {
+        val increasing = resolved >= ref.lastValue
+        ref.lastValue = resolved
+        increasing
+    }
+}
+
+@Composable
+private fun RollingDigitSlot(
+    digit: Char,
+    style: TextStyle,
+    increasing: Boolean,
+    isVintage: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedContent(
+        targetState = digit,
+        transitionSpec = {
+            EverthingMotion.digitRollTransition(
+                increasing = increasing,
+                isVintage = isVintage,
+            )
+        },
+        modifier = modifier.clipToBounds(),
+        label = "rollingDigit",
+    ) { targetChar ->
+        Text(
+            text = targetChar.toString(),
+            style = style,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+/**
+ * NumberFlow-inspired rolling currency display with tabular numerals (`tnum`),
+ * right-aligned integer place stability, sub-pixel baseline alignment across fonts,
+ * and automatic width-fit scaling.
+ */
+@Composable
+fun AnimatedMoneyText(
+    amount: String,
+    suffix: String? = null,
+    numericValue: Double? = null,
+    amountSize: TextUnit = 26.sp,
+    symbolSize: TextUnit = 15.sp,
+    suffixSize: TextUnit = 11.sp,
+    color: Color = LocalEverthingPalette.current.textPrimary,
+    suffixColor: Color = LocalEverthingPalette.current.textSecondary,
+    fontWeight: FontWeight = FontWeight.SemiBold,
+    minScale: Float = 0.62f,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalEverthingPalette.current
+    val density = LocalDensity.current
+    val localTextStyle = LocalTextStyle.current
+    val textMeasurer = rememberTextMeasurer()
+
+    val isNegative = amount.startsWith("-")
+    val cleanAmount = amount.removePrefix("-")
+    val hasMagnitudeUnit = cleanAmount.endsWith("万") || cleanAmount.endsWith("亿")
+    val magnitudeUnit = if (hasMagnitudeUnit) cleanAmount.takeLast(1) else ""
+    val bodyAmount = if (hasMagnitudeUnit) cleanAmount.dropLast(1) else cleanAmount
+    val dotIdx = bodyAmount.indexOf('.')
+    val intPart = if (dotIdx >= 0) bodyAmount.substring(0, dotIdx) else bodyAmount
+    val fracDigits = if (dotIdx >= 0) bodyAmount.substring(dotIdx + 1) else ""
+    val hasDot = dotIdx >= 0
+    val shrinkFrac = hasDot && !hasMagnitudeUnit
+
+    val amountLetterSpacing = when {
+        amountSize.value >= 28f -> (-0.5).sp
+        amountSize.value >= 18f -> (-0.2).sp
+        else -> 0.sp
+    }
+
+    val resolvedNumeric = numericValue ?: remember(amount) { parseDisplayNumber(amount) }
+    val increasing = rememberRollingDirection(resolvedNumeric)
+
+    fun buildMeasureText(scale: Float) = buildAnnotatedString {
+        if (isNegative) {
+            withStyle(SpanStyle(fontSize = amountSize * scale, fontWeight = fontWeight, color = color)) {
+                append("-")
+            }
+        }
+        withStyle(
+            SpanStyle(
+                fontSize = symbolSize * scale,
+                fontWeight = FontWeight.Medium,
+                color = color.copy(alpha = 0.72f),
+            )
+        ) {
+            append("¥")
+        }
+        withStyle(
+            SpanStyle(
+                fontSize = amountSize * scale,
+                fontWeight = fontWeight,
+                color = color,
+                letterSpacing = amountLetterSpacing * scale,
+                fontFeatureSettings = "tnum",
+            )
+        ) {
+            append(intPart)
+            if (hasDot && !shrinkFrac) {
+                append(".")
+                append(fracDigits)
+            }
+            if (magnitudeUnit.isNotEmpty()) {
+                append(magnitudeUnit)
+            }
+        }
+        if (shrinkFrac) {
+            withStyle(
+                SpanStyle(
+                    fontSize = (amountSize * 0.86f) * scale,
+                    fontWeight = fontWeight,
+                    color = color,
+                    fontFeatureSettings = "tnum",
+                )
+            ) {
+                append(".")
+                append(fracDigits)
+            }
+        }
+        if (!suffix.isNullOrEmpty()) {
+            withStyle(
+                SpanStyle(
+                    fontSize = suffixSize * scale,
+                    fontWeight = FontWeight.Normal,
+                    color = suffixColor,
+                )
+            ) {
+                append(suffix)
+            }
+        }
+    }
+
+    BoxWithConstraints(modifier = modifier) {
+        val baseText = remember(amount, suffix, amountSize, symbolSize, suffixSize, color, suffixColor, fontWeight) {
+            buildMeasureText(1f)
+        }
+        val maxWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
+        val scale = remember(baseText, maxWidthPx, minScale, localTextStyle.fontFamily) {
+            if (maxWidthPx > 0) {
+                val measuredWidth = textMeasurer.measure(
+                    text = baseText,
+                    style = localTextStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                    constraints = Constraints(),
+                ).size.width
+                if (measuredWidth > maxWidthPx && measuredWidth > 0) {
+                    (maxWidthPx.toFloat() / measuredWidth.toFloat() * 0.96f).coerceIn(minScale, 1f)
+                } else {
+                    1f
+                }
+            } else {
+                1f
+            }
+        }
+
+        val intStyle = localTextStyle.copy(
+            fontSize = amountSize * scale,
+            fontWeight = fontWeight,
+            color = color,
+            letterSpacing = amountLetterSpacing * scale,
+            fontFeatureSettings = "tnum",
+        )
+        val fracStyle = if (shrinkFrac) {
+            localTextStyle.copy(
+                fontSize = (amountSize * 0.86f) * scale,
+                fontWeight = fontWeight,
+                color = color,
+                fontFeatureSettings = "tnum",
+            )
+        } else {
+            intStyle
+        }
+        val symbolStyle = localTextStyle.copy(
+            fontSize = symbolSize * scale,
+            fontWeight = FontWeight.Medium,
+            color = color.copy(alpha = 0.72f),
+        )
+        val suffixStyle = localTextStyle.copy(
+            fontSize = suffixSize * scale,
+            fontWeight = FontWeight.Normal,
+            color = suffixColor,
+        )
+
+        val baselines = remember(intStyle, fracStyle, symbolStyle, suffixStyle, suffix) {
+            val intB = textMeasurer.measure("8", style = intStyle, maxLines = 1, softWrap = false).firstBaseline
+            val fracB = textMeasurer.measure("8", style = fracStyle, maxLines = 1, softWrap = false).firstBaseline
+            val symB = textMeasurer.measure("¥", style = symbolStyle, maxLines = 1, softWrap = false).firstBaseline
+            val sufB = if (!suffix.isNullOrEmpty()) {
+                textMeasurer.measure(suffix, style = suffixStyle, maxLines = 1, softWrap = false).firstBaseline
+            } else {
+                0f
+            }
+            val maxB = maxOf(intB, fracB, symB, sufB)
+            floatArrayOf(
+                (maxB - intB).coerceAtLeast(0f),
+                (maxB - fracB).coerceAtLeast(0f),
+                (maxB - symB).coerceAtLeast(0f),
+                (maxB - sufB).coerceAtLeast(0f),
+            )
+        }
+
+        val intTopPad = with(density) { baselines[0].toDp() }
+        val fracTopPad = with(density) { baselines[1].toDp() }
+        val symbolTopPad = with(density) { baselines[2].toDp() }
+        val suffixTopPad = with(density) { baselines[3].toDp() }
+
+        val accessibilityLabel = buildString {
+            if (isNegative) append("-")
+            append("¥")
+            append(cleanAmount)
+            if (!suffix.isNullOrEmpty()) append(suffix)
+        }
+
+        Row(
+            modifier = Modifier
+                .animateContentSize(
+                    animationSpec = EverthingMotion.spatialSpring(isVintage = palette.isVintage),
+                )
+                .clearAndSetSemantics { contentDescription = accessibilityLabel },
+            verticalAlignment = Alignment.Top,
+        ) {
+            if (isNegative) {
+                Text(
+                    text = "-",
+                    style = intStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(top = intTopPad),
+                )
+            }
+            Text(
+                text = "¥",
+                style = symbolStyle,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.padding(top = symbolTopPad),
+            )
+            intPart.forEachIndexed { idx, ch ->
+                val placeFromRight = intPart.length - 1 - idx
+                key("int_$placeFromRight") {
+                    if (ch.isDigit()) {
+                        RollingDigitSlot(
+                            digit = ch,
+                            style = intStyle,
+                            increasing = increasing,
+                            isVintage = palette.isVintage,
+                            modifier = Modifier.padding(top = intTopPad),
+                        )
+                    } else {
+                        Text(
+                            text = ch.toString(),
+                            style = intStyle,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(top = intTopPad),
+                        )
+                    }
+                }
+            }
+            if (hasDot) {
+                Text(
+                    text = ".",
+                    style = fracStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(top = fracTopPad),
+                )
+                fracDigits.forEachIndexed { idx, ch ->
+                    key("frac_$idx") {
+                        if (ch.isDigit()) {
+                            RollingDigitSlot(
+                                digit = ch,
+                                style = fracStyle,
+                                increasing = increasing,
+                                isVintage = palette.isVintage,
+                                modifier = Modifier.padding(top = fracTopPad),
+                            )
+                        } else {
+                            Text(
+                                text = ch.toString(),
+                                style = fracStyle,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(top = fracTopPad),
+                            )
+                        }
+                    }
+                }
+            }
+            if (magnitudeUnit.isNotEmpty()) {
+                Text(
+                    text = magnitudeUnit,
+                    style = intStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(top = intTopPad),
+                )
+            }
+            if (!suffix.isNullOrEmpty()) {
+                Text(
+                    text = suffix,
+                    style = suffixStyle,
+                    maxLines = 1,
+                    softWrap = false,
+                    modifier = Modifier.padding(top = suffixTopPad),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * NumberFlow-inspired rolling counter/metric text for inline formatted strings
+ * such as "12次", "¥1,280", or "已解毒省 ¥500".
+ */
+@Composable
+fun RollingNumberText(
+    text: String,
+    fontSize: TextUnit,
+    color: Color,
+    fontWeight: FontWeight = FontWeight.Normal,
+    numericValue: Double? = null,
+    autoFit: Boolean = false,
+    minScale: Float = 0.62f,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalEverthingPalette.current
+    val localTextStyle = LocalTextStyle.current
+    val textMeasurer = rememberTextMeasurer()
+
+    val parsed = remember(text) { RollingTextSplitRegex.matchEntire(text) }
+    val resolvedNumeric = numericValue ?: remember(text) { parseDisplayNumber(text) }
+    val increasing = rememberRollingDirection(resolvedNumeric)
+
+    if (parsed == null) {
+        if (autoFit) {
+            AutoFitText(
+                text = text,
+                fontSize = fontSize,
+                color = color,
+                fontWeight = fontWeight,
+                minScale = minScale,
+                modifier = modifier,
+            )
+        } else {
+            Text(
+                text = text,
+                fontSize = fontSize,
+                fontWeight = fontWeight,
+                color = color,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = modifier,
+            )
+        }
+        return
+    }
+
+    val prefix = parsed.groupValues[1]
+    val sign = parsed.groupValues[2]
+    val intPart = parsed.groupValues[3]
+    val fracDigits = parsed.groupValues[4]
+    val suffix = parsed.groupValues[5]
+    val hasDot = fracDigits.isNotEmpty()
+
+    @Composable
+    fun RollingRow(effectiveFontSize: TextUnit, rowModifier: Modifier = Modifier) {
+        val baseStyle = localTextStyle.copy(
+            fontSize = effectiveFontSize,
+            fontWeight = fontWeight,
+            color = color,
+            fontFeatureSettings = "tnum",
+        )
+        Row(
+            modifier = rowModifier
+                .animateContentSize(
+                    animationSpec = EverthingMotion.spatialSpring(isVintage = palette.isVintage),
+                )
+                .clearAndSetSemantics { contentDescription = text },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (prefix.isNotEmpty()) {
+                Text(text = prefix, style = baseStyle, maxLines = 1, softWrap = false)
+            }
+            if (sign.isNotEmpty()) {
+                Text(text = sign, style = baseStyle, maxLines = 1, softWrap = false)
+            }
+            intPart.forEachIndexed { idx, ch ->
+                val placeFromRight = intPart.length - 1 - idx
+                key("r_int_$placeFromRight") {
+                    if (ch.isDigit()) {
+                        RollingDigitSlot(
+                            digit = ch,
+                            style = baseStyle,
+                            increasing = increasing,
+                            isVintage = palette.isVintage,
+                        )
+                    } else {
+                        Text(text = ch.toString(), style = baseStyle, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+            if (hasDot) {
+                Text(text = ".", style = baseStyle, maxLines = 1, softWrap = false)
+                fracDigits.forEachIndexed { idx, ch ->
+                    key("r_frac_$idx") {
+                        RollingDigitSlot(
+                            digit = ch,
+                            style = baseStyle,
+                            increasing = increasing,
+                            isVintage = palette.isVintage,
+                        )
+                    }
+                }
+            }
+            if (suffix.isNotEmpty()) {
+                Text(text = suffix, style = baseStyle, maxLines = 1, softWrap = false)
+            }
+        }
+    }
+
+    if (autoFit) {
+        BoxWithConstraints(modifier = modifier, contentAlignment = Alignment.Center) {
+            val maxWidthPx = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
+            val scale = remember(text, fontSize, fontWeight, maxWidthPx, minScale, localTextStyle.fontFamily) {
+                if (maxWidthPx > 0) {
+                    val measuredWidth = textMeasurer.measure(
+                        text = text,
+                        style = localTextStyle.copy(
+                            fontSize = fontSize,
+                            fontWeight = fontWeight,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        maxLines = 1,
+                        softWrap = false,
+                        constraints = Constraints(),
+                    ).size.width
+                    if (measuredWidth > maxWidthPx && measuredWidth > 0) {
+                        (maxWidthPx.toFloat() / measuredWidth.toFloat() * 0.96f).coerceIn(minScale, 1f)
+                    } else {
+                        1f
+                    }
+                } else {
+                    1f
+                }
+            }
+            RollingRow(effectiveFontSize = fontSize * scale)
+        }
+    } else {
+        RollingRow(effectiveFontSize = fontSize, rowModifier = modifier)
+    }
+}
+
+/**
+ * Magic UI-inspired subtle quick check-in button:
+ * Immediately fires [onClick], morphs "+" to a green checkmark briefly,
+ * and emits a restrained floating "+1" whisper above the button.
+ */
+@Composable
+fun MicroCheckInButton(
+    onClick: () -> Unit,
+    buttonSize: Dp = 26.dp,
+    touchSize: Dp = 40.dp,
+    iconSize: Dp = 15.dp,
+    containerColor: Color = LocalEverthingPalette.current.secondaryContainer,
+    iconTint: Color = LocalEverthingPalette.current.textPrimary,
+    borderColor: Color? = null,
+    borderWidth: Dp = 0.9.dp,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalEverthingPalette.current
+    val density = LocalDensity.current
+    val interactionSource = remember { MutableInteractionSource() }
+    var triggerCount by remember { mutableIntStateOf(0) }
+    var confirmed by remember { mutableStateOf(false) }
+    val whisperProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(triggerCount) {
+        if (triggerCount > 0) {
+            confirmed = true
+            launch {
+                whisperProgress.snapTo(0f)
+                whisperProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(
+                        durationMillis = if (palette.isVintage) 460 else 520,
+                        easing = EverthingMotion.IosEase,
+                    ),
+                )
+            }
+            delay(850L)
+            confirmed = false
+        }
+    }
+
+    val confirmBg = palette.green.copy(alpha = if (palette.isDark) 0.24f else 0.14f)
+    val animatedBg by animateColorAsState(
+        targetValue = if (confirmed) confirmBg else containerColor,
+        animationSpec = EverthingMotion.effectsTween(180),
+        label = "checkInBg",
+    )
+    val animatedTint by animateColorAsState(
+        targetValue = if (confirmed) palette.green else iconTint,
+        animationSpec = EverthingMotion.effectsTween(180),
+        label = "checkInTint",
+    )
+    val animatedBorder = borderColor?.let { baseBorder ->
+        animateColorAsState(
+            targetValue = if (confirmed) palette.green.copy(alpha = 0.72f) else baseBorder,
+            animationSpec = EverthingMotion.effectsTween(180),
+            label = "checkInBorder",
+        ).value
+    }
+
+    val floatDistancePx = remember(density, palette.isVintage) {
+        with(density) { (if (palette.isVintage) 9.dp else 13.dp).toPx() }
+    }
+
+    Box(
+        modifier = modifier
+            .size(touchSize)
+            .iosPressScale(interactionSource, pressedScale = 0.86f)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+            ) {
+                triggerCount++
+                onClick()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(buttonSize)
+                .clip(CircleShape)
+                .background(animatedBg)
+                .then(
+                    if (animatedBorder != null) {
+                        Modifier.border(borderWidth, animatedBorder, CircleShape)
+                    } else {
+                        Modifier
+                    }
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            AnimatedContent(
+                targetState = confirmed,
+                transitionSpec = {
+                    (scaleIn(
+                        initialScale = 0.55f,
+                        animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
+                    ) + fadeIn(EverthingMotion.effectsTween(140))) togetherWith
+                        (scaleOut(
+                            targetScale = 0.55f,
+                            animationSpec = EverthingMotion.effectsTween(120),
+                        ) + fadeOut(EverthingMotion.effectsTween(120)))
+                },
+                label = "checkInIconMorph",
+            ) { isDone ->
+                Icon(
+                    imageVector = if (isDone) IosIcons.Check else IosIcons.Add,
+                    contentDescription = "使用+1",
+                    tint = animatedTint,
+                    modifier = Modifier.size(iconSize),
+                )
+            }
+        }
+
+        if (triggerCount > 0) {
+            Text(
+                text = "+1",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.green,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = (-10).dp)
+                    .graphicsLayer {
+                        val p = whisperProgress.value
+                        val a = when {
+                            p <= 0f || p >= 1f -> 0f
+                            p < 0.22f -> p / 0.22f
+                            else -> 1f - ((p - 0.22f) / 0.78f)
+                        }
+                        alpha = a
+                        translationY = -p * floatDistancePx
+                        val s = 0.85f + 0.18f * (1f - abs(p - 0.25f).coerceAtMost(0.5f))
+                        scaleX = s
+                        scaleY = s
+                    },
+            )
+        }
+    }
+}
+
+/**
+ * Compact "+1" text action pill with brief green checkmark confirmation
+ * for detail-screen usage headers.
+ */
+@Composable
+fun MicroCheckInTextAction(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalEverthingPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    var triggerCount by remember { mutableIntStateOf(0) }
+    var confirmed by remember { mutableStateOf(false) }
+
+    LaunchedEffect(triggerCount) {
+        if (triggerCount > 0) {
+            confirmed = true
+            delay(850L)
+            confirmed = false
+        }
+    }
+
+    val pillBg by animateColorAsState(
+        targetValue = if (confirmed) {
+            palette.green.copy(alpha = if (palette.isDark) 0.22f else 0.14f)
+        } else {
+            Color.Transparent
+        },
+        animationSpec = EverthingMotion.effectsTween(180),
+        label = "detailCheckInBg",
+    )
+    val contentColor by animateColorAsState(
+        targetValue = if (confirmed) palette.green else palette.textPrimary,
+        animationSpec = EverthingMotion.effectsTween(180),
+        label = "detailCheckInFg",
+    )
+
+    Row(
+        modifier = modifier
+            .iosPressScale(interactionSource, pressedScale = 0.90f)
+            .clip(RoundedCornerShape(8.dp))
+            .background(pillBg)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+            ) {
+                triggerCount++
+                onClick()
+            }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        AnimatedVisibility(
+            visible = confirmed,
+            enter = scaleIn(
+                initialScale = 0.5f,
+                animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
+            ) + fadeIn(EverthingMotion.effectsTween(140)),
+            exit = scaleOut(
+                targetScale = 0.5f,
+                animationSpec = EverthingMotion.effectsTween(120),
+            ) + fadeOut(EverthingMotion.effectsTween(120)),
+        ) {
+            Icon(
+                imageVector = IosIcons.Check,
+                contentDescription = null,
+                tint = contentColor,
+                modifier = Modifier.size(12.dp),
+            )
+        }
+        Text(
+            text = "+1",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = contentColor,
         )
     }
 }
@@ -2556,6 +3334,157 @@ fun IosConfirmSheet(
     }
 }
 
+/**
+ * Stamp-album blank slot empty state (works cleanly in both Vintage Stamp and Default skins).
+ * Replaces bulky centered CTA buttons with a calm, dashed stamp/card slot where the entire card
+ * is tappable when [onClick] is supplied.
+ */
+@Composable
+fun BlankStampSlotCard(
+    title: String,
+    hint: String? = null,
+    onClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalEverthingPalette.current
+    val interactionSource = remember { MutableInteractionSource() }
+    val isVintage = palette.isVintage
+    val cornerRadius = if (isVintage) 10.dp else 20.dp
+    val shape = RoundedCornerShape(cornerRadius)
+    val fillColor = if (isVintage) {
+        palette.card.copy(alpha = if (palette.isDark) 0.42f else 0.56f)
+    } else {
+        palette.card.copy(alpha = if (palette.isDark) 0.48f else 0.65f)
+    }
+    val outerStrokeColor = if (isVintage) {
+        palette.frameBorderOuter.copy(alpha = if (palette.isDark) 0.55f else 0.62f)
+    } else {
+        palette.textTertiary.copy(alpha = if (palette.isDark) 0.34f else 0.32f)
+    }
+    val innerStrokeColor = if (isVintage) {
+        palette.frameBorderInner.copy(alpha = if (palette.isDark) 0.45f else 0.52f)
+    } else {
+        Color.Transparent
+    }
+    val cornerMarkColor = if (isVintage) {
+        palette.stampPostmark.copy(alpha = if (palette.isDark) 0.32f else 0.36f)
+    } else {
+        Color.Transparent
+    }
+
+    val interactiveModifier = if (onClick != null) {
+        Modifier
+            .iosPressScale(interactionSource = interactionSource, pressedScale = 0.985f)
+            .clip(shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            )
+    } else {
+        Modifier.clip(shape)
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp)
+            .height(if (hint != null) 156.dp else 132.dp)
+            .then(interactiveModifier)
+            .drawWithCache {
+                val cr = CornerRadius(cornerRadius.toPx(), cornerRadius.toPx())
+                val outerDash = PathEffect.dashPathEffect(
+                    if (isVintage) {
+                        floatArrayOf(5.dp.toPx(), 4.5.dp.toPx())
+                    } else {
+                        floatArrayOf(6.dp.toPx(), 5.dp.toPx())
+                    },
+                    0f,
+                )
+                val outerStroke = Stroke(width = 1.dp.toPx(), pathEffect = outerDash)
+                val innerInset = 7.dp.toPx()
+                val innerCr = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                val innerStroke = Stroke(width = 0.65.dp.toPx())
+                val innerPressBreak = Stroke(
+                    width = 0.65.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(
+                        floatArrayOf(0.9.dp.toPx(), 12.dp.toPx(), 1.1.dp.toPx(), 19.dp.toPx()),
+                        3.dp.toPx(),
+                    ),
+                )
+                val pressBreakColor = palette.card.copy(alpha = 0.32f)
+                val pmRadius = 15.dp.toPx()
+                val pmCenter = Offset(size.width - 24.dp.toPx(), 24.dp.toPx())
+                val pmStroke = Stroke(width = 0.9.dp.toPx())
+                val pmInnerStroke = Stroke(width = 0.55.dp.toPx())
+
+                onDrawBehind {
+                    drawRoundRect(color = fillColor, cornerRadius = cr)
+                    drawRoundRect(
+                        color = outerStrokeColor,
+                        topLeft = Offset(0.5.dp.toPx(), 0.5.dp.toPx()),
+                        size = Size(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()),
+                        cornerRadius = cr,
+                        style = outerStroke,
+                    )
+                    if (isVintage && size.width > innerInset * 4f && size.height > innerInset * 4f) {
+                        drawRoundRect(
+                            color = innerStrokeColor,
+                            topLeft = Offset(innerInset, innerInset),
+                            size = Size(size.width - innerInset * 2f, size.height - innerInset * 2f),
+                            cornerRadius = innerCr,
+                            style = innerStroke,
+                        )
+                        drawRoundRect(
+                            color = pressBreakColor,
+                            topLeft = Offset(innerInset, innerInset),
+                            size = Size(size.width - innerInset * 2f, size.height - innerInset * 2f),
+                            cornerRadius = innerCr,
+                            style = innerPressBreak,
+                        )
+                        // Subtle album corner postmark ring
+                        drawCircle(
+                            color = cornerMarkColor,
+                            radius = pmRadius,
+                            center = pmCenter,
+                            style = pmStroke,
+                        )
+                        drawCircle(
+                            color = cornerMarkColor.copy(alpha = cornerMarkColor.alpha * 0.7f),
+                            radius = pmRadius * 0.66f,
+                            center = pmCenter,
+                            style = pmInnerStroke,
+                        )
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.padding(horizontal = 24.dp),
+        ) {
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = if (isVintage) 1.sp else 0.sp,
+                color = palette.textSecondary.copy(alpha = 0.88f),
+                textAlign = TextAlign.Center,
+            )
+            if (!hint.isNullOrBlank()) {
+                Text(
+                    text = hint,
+                    fontSize = 12.sp,
+                    color = palette.textTertiary.copy(alpha = 0.78f),
+                    textAlign = TextAlign.Center,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun EmptyPlaceholder(
     title: String,
@@ -2565,86 +3494,17 @@ fun EmptyPlaceholder(
     icon: ImageVector? = null,
     modifier: Modifier = Modifier,
 ) {
-    val palette = LocalEverthingPalette.current
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(vertical = 48.dp, horizontal = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        if (icon != null) {
-            if (palette.isVintage) {
-                VintageStampShowcaseFrame(
-                    size = 86.dp,
-                    ornate = false,
-                    accentColor = palette.frameBorderOuter,
-                    modifier = Modifier
-                        .padding(bottom = 8.dp)
-                        .graphicsLayer { rotationZ = -8f },
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = palette.textSecondary.copy(alpha = 0.85f),
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
-            } else {
-                Box(
-                    modifier = Modifier
-                        .padding(bottom = 4.dp)
-                        .size(54.dp)
-                        .clip(CircleShape)
-                        .background(palette.secondaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = palette.textSecondary,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-            }
-        }
-        Text(
-            text = title,
-            color = palette.textPrimary,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            textAlign = TextAlign.Center,
-        )
-        if (!subtitle.isNullOrBlank()) {
-            Text(
-                text = subtitle,
-                color = palette.textTertiary,
-                fontSize = 13.sp,
-                textAlign = TextAlign.Center,
-            )
-        }
-        if (!actionLabel.isNullOrBlank() && onAction != null) {
-            val ctaBg = if (palette.isVintage) palette.stampAccent else palette.accent
-            val ctaFg = if (palette.isVintage) Color(0xFFFAF6EC) else palette.onAccent
-            Box(
-                modifier = Modifier
-                    .padding(top = 6.dp)
-                    .heightIn(min = 38.dp)
-                    .clip(CircleShape)
-                    .background(ctaBg)
-                    .clickable(onClick = onAction)
-                    .padding(horizontal = 20.dp, vertical = 9.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = actionLabel,
-                    color = ctaFg,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-        }
+    val resolvedHint = when {
+        !subtitle.isNullOrBlank() -> subtitle
+        !actionLabel.isNullOrBlank() && onAction != null -> actionLabel
+        else -> null
     }
+    BlankStampSlotCard(
+        title = title,
+        hint = resolvedHint,
+        onClick = onAction,
+        modifier = modifier,
+    )
 }
 
 @Composable

@@ -239,7 +239,7 @@ private fun CheckInWidgetContent(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "暂无按次物品",
+                text = "无按次物品",
                 style = TextStyle(color = textSecondary, fontSize = 13.sp, fontFamily = fontFamily),
             )
         }

@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.dalean.everthing.data.model.AppSkin
 import com.dalean.everthing.data.model.ThemeMode
@@ -23,6 +24,7 @@ data class UserSettings(
     val defaultCooldownDays: Int = 7,
     val remindersEnabled: Boolean = true,
     val dailyCostTierFilterEnabled: Boolean = true,
+    val dismissedLineageSuggestionKeys: Set<String> = emptySet(),
 )
 
 class SettingsStore(private val context: Context) {
@@ -34,6 +36,7 @@ class SettingsStore(private val context: Context) {
         val SEEDED_CATEGORY_VERSION = intPreferencesKey("seeded_category_version")
         val REMINDERS_ENABLED = booleanPreferencesKey("reminders_enabled")
         val DAILY_COST_TIER_FILTER_ENABLED = booleanPreferencesKey("daily_cost_tier_filter_enabled")
+        val DISMISSED_LINEAGE_SUGGESTION_KEYS = stringSetPreferencesKey("dismissed_lineage_suggestion_keys")
     }
 
     val settingsFlow: Flow<UserSettings> = context.dataStore.data.map { prefs ->
@@ -47,6 +50,7 @@ class SettingsStore(private val context: Context) {
             defaultCooldownDays = (prefs[Keys.DEFAULT_COOLDOWN_DAYS] ?: 7).coerceAtLeast(1),
             remindersEnabled = prefs[Keys.REMINDERS_ENABLED] ?: true,
             dailyCostTierFilterEnabled = prefs[Keys.DAILY_COST_TIER_FILTER_ENABLED] ?: true,
+            dismissedLineageSuggestionKeys = prefs[Keys.DISMISSED_LINEAGE_SUGGESTION_KEYS] ?: emptySet(),
         )
     }
 
@@ -70,6 +74,14 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setDailyCostTierFilterEnabled(enabled: Boolean) {
         context.dataStore.edit { it[Keys.DAILY_COST_TIER_FILTER_ENABLED] = enabled }
+    }
+
+    suspend fun dismissLineageSuggestionKey(key: String) {
+        if (key.isBlank()) return
+        context.dataStore.edit { prefs ->
+            val current = prefs[Keys.DISMISSED_LINEAGE_SUGGESTION_KEYS] ?: emptySet()
+            prefs[Keys.DISMISSED_LINEAGE_SUGGESTION_KEYS] = current + key
+        }
     }
 
     suspend fun restoreSettings(

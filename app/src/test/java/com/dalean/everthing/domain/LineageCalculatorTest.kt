@@ -174,8 +174,25 @@ class LineageCalculatorTest {
 
     @Test
     fun findSuggestedLineagesGroupsUnchainedSameSubcategoryChronologically() {
-        val phone1 = makeDetail(id = 1, name = "iPhone 13", cat = catDigital, subcategory = "手机", priceCents = 500_000, purchaseDate = today - 800, status = ItemStatus.RETIRED)
-        val phone2 = makeDetail(id = 2, name = "iPhone 16", cat = catDigital, subcategory = "手机", priceCents = 700_000, purchaseDate = today - 100, status = ItemStatus.ACTIVE)
+        val phone1 = makeDetail(
+            id = 1,
+            name = "iPhone 13",
+            cat = catDigital,
+            subcategory = "手机",
+            priceCents = 500_000,
+            purchaseDate = today - 800,
+            status = ItemStatus.RETIRED,
+            endDate = today - 105,
+        )
+        val phone2 = makeDetail(
+            id = 2,
+            name = "iPhone 16",
+            cat = catDigital,
+            subcategory = "手机",
+            priceCents = 700_000,
+            purchaseDate = today - 100,
+            status = ItemStatus.ACTIVE,
+        )
         val soloLaptop = makeDetail(id = 3, name = "MacBook", cat = catDigital, subcategory = "电脑", priceCents = 900_000, purchaseDate = today - 300, status = ItemStatus.ACTIVE)
         val other1 = makeDetail(id = 4, name = "Misc 1", cat = catOther, subcategory = "其他", priceCents = 10_000, purchaseDate = today - 200)
         val other2 = makeDetail(id = 5, name = "Misc 2", cat = catOther, subcategory = "其他", priceCents = 10_000, purchaseDate = today - 100)
@@ -187,6 +204,40 @@ class LineageCalculatorTest {
         assertEquals(1, suggestions.size)
         assertEquals("手机", suggestions.first().displayTitle)
         assertEquals(listOf(1L, 2L), suggestions.first().items.map { it.item.id })
+        assertTrue(suggestions.first().reason.isNotBlank())
+        assertTrue(suggestions.first().confidenceScore >= 65)
+
+        // Dismissing by key suppresses the suggestion persistently
+        val afterDismiss = LineageCalculator.findSuggestedLineages(
+            allItems = all,
+            existingChains = chains,
+            dismissedKeys = setOf(suggestions.first().key),
+        )
+        assertTrue(afterDismiss.isEmpty())
+    }
+
+    @Test
+    fun findSuggestedLineagesRejectsMultiHoldActiveFormFactorConflictShortGapAndPriceMismatch() {
+        val catFashion = CategoryEntity(id = 5, name = "服饰鞋包", iconKey = "")
+        // 1. Multi-held category (shoes) both active -> must NOT suggest
+        val shoe1 = makeDetail(id = 10, name = "Nike Pegasus 39", cat = catFashion, subcategory = "鞋靴", priceCents = 60_000, purchaseDate = today - 400, status = ItemStatus.ACTIVE)
+        val shoe2 = makeDetail(id = 11, name = "Nike Pegasus 40", cat = catFashion, subcategory = "鞋靴", priceCents = 70_000, purchaseDate = today - 50, status = ItemStatus.ACTIVE)
+
+        // 2. Form-factor conflict (over-ear vs in-ear) -> must NOT suggest even when older retired
+        val overEar = makeDetail(id = 12, name = "Sony 头戴降噪耳机", cat = catDigital, subcategory = "音频耳机", priceCents = 200_000, purchaseDate = today - 600, status = ItemStatus.RETIRED)
+        val inEar = makeDetail(id = 13, name = "AirPods 入耳降噪豆", cat = catDigital, subcategory = "音频耳机", priceCents = 180_000, purchaseDate = today - 100, status = ItemStatus.ACTIVE)
+
+        // 3. Price ratio > 4x -> must NOT suggest
+        val cheapFan = makeDetail(id = 14, name = "桌面小风扇", cat = catHome, subcategory = "环境家电", priceCents = 5_000, purchaseDate = today - 500, status = ItemStatus.RETIRED)
+        val expensivePurifier = makeDetail(id = 15, name = "空气净化器 Pro", cat = catHome, subcategory = "环境家电", priceCents = 300_000, purchaseDate = today - 50, status = ItemStatus.ACTIVE)
+
+        // 4. Short gap (< 45d) -> must NOT suggest
+        val tablet1 = makeDetail(id = 16, name = "iPad Air 5", cat = catDigital, subcategory = "平板", priceCents = 400_000, purchaseDate = today - 30, status = ItemStatus.SOLD)
+        val tablet2 = makeDetail(id = 17, name = "iPad Air 6", cat = catDigital, subcategory = "平板", priceCents = 450_000, purchaseDate = today - 5, status = ItemStatus.ACTIVE)
+
+        val all = listOf(shoe1, shoe2, overEar, inEar, cheapFan, expensivePurifier, tablet1, tablet2)
+        val suggestions = LineageCalculator.findSuggestedLineages(all, emptyList())
+        assertTrue("Expected no false-positive suggestions, got: $suggestions", suggestions.isEmpty())
     }
 
     @Test
