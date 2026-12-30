@@ -1,11 +1,13 @@
 package com.dalean.everthing.data.model
 
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import kotlinx.serialization.Serializable
 
+@Immutable
 @Serializable
 @Entity(
     tableName = "categories",
@@ -19,6 +21,7 @@ data class CategoryEntity(
     val subcategories: String? = null,
 )
 
+@Immutable
 @Serializable
 @Entity(
     tableName = "items",
@@ -54,6 +57,7 @@ data class ItemEntity(
     val subcategory: String? = null,
 )
 
+@Immutable
 @Serializable
 @Entity(
     tableName = "maintenance_records",
@@ -76,6 +80,7 @@ data class MaintenanceRecordEntity(
     val note: String? = null,
 )
 
+@Immutable
 @Serializable
 @Entity(
     tableName = "usage_logs",
@@ -97,6 +102,7 @@ data class UsageLogEntity(
     val note: String? = null,
 )
 
+@Immutable
 @Serializable
 @Entity(
     tableName = "wishlist_items",

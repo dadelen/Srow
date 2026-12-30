@@ -1,11 +1,13 @@
 package com.dalean.everthing.data.model
 
+import androidx.compose.runtime.Immutable
 import com.dalean.everthing.domain.classification.ProductEntities
 import com.dalean.everthing.domain.ocr.DocumentType
 import com.dalean.everthing.domain.ocr.FieldCandidate
 import java.math.BigDecimal
 import java.time.LocalDate
 
+@Immutable
 data class CostBreakdown(
     val serviceDays: Long,
     val useCount: Int,
@@ -18,6 +20,7 @@ data class CostBreakdown(
     val maintenanceRatio: Double, // 维护费 / 初始购入价
 )
 
+@Immutable
 data class ItemWithDetails(
     val item: ItemEntity,
     val category: CategoryEntity,
@@ -29,6 +32,7 @@ data class ItemWithDetails(
     val status: ItemStatus get() = runCatching { ItemStatus.valueOf(item.status) }.getOrDefault(ItemStatus.ACTIVE)
 }
 
+@Immutable
 data class WishlistWithCategory(
     val wishlist: WishlistItemEntity,
     val category: CategoryEntity,
@@ -40,6 +44,7 @@ data class WishlistWithCategory(
     val status: WishlistStatus get() = runCatching { WishlistStatus.valueOf(wishlist.status) }.getOrDefault(WishlistStatus.PENDING)
 }
 
+@Immutable
 data class AssetSummary(
     val totalSpentCents: Long,       // 所有物品累计投入（初始购入 + 维护费）
     val activeDailyCostCents: Double, // 所有在役物品日均成本总和（按天 + 按次）
@@ -50,8 +55,10 @@ data class AssetSummary(
     val totalMaintenanceCents: Long,
     val totalResaleCents: Long,
     val activeNetCostCents: Long,
+    val excludedNewActiveCount: Int = 0, // 开启新购阶梯过滤后暂未计入日成本汇总的在役物品数
 )
 
+@Immutable
 data class WishlistSummary(
     val pendingCount: Int,
     val pendingTotalCents: Long,
@@ -60,6 +67,7 @@ data class WishlistSummary(
     val droppedCount: Int,
 )
 
+@Immutable
 data class CategorySpend(
     val category: CategoryEntity,
     val purchaseCents: Long,
@@ -69,6 +77,7 @@ data class CategorySpend(
     val totalCents: Long get() = purchaseCents + maintenanceCents
 }
 
+@Immutable
 data class ItemAttention(
     val detail: ItemWithDetails,
     val warrantyExpiringDays: Long? = null,
@@ -78,6 +87,7 @@ data class ItemAttention(
     val hasIdleAlert: Boolean get() = idleDays != null
 }
 
+@Immutable
 data class MonthlySpend(
     val yearMonthLabel: String, // e.g., "2026年12月"
     val axisLabel: String,      // e.g., "12"
@@ -87,6 +97,7 @@ data class MonthlySpend(
     val totalCents: Long get() = purchaseCents + maintenanceCents
 }
 
+@Immutable
 data class LineageChain(
     val rootId: Long,
     val items: List<ItemWithDetails>, // chronological: gen 1 -> latest
@@ -114,6 +125,7 @@ data class LineageChain(
         get() = subcategoryLabel ?: latest.category.name
 }
 
+@Immutable
 data class LineageSuggestion(
     val key: String,
     val displayTitle: String,
@@ -122,6 +134,7 @@ data class LineageSuggestion(
     val confidenceScore: Int = 0,
 )
 
+@Immutable
 data class LineageNodeSnapshot(
     val itemId: Long,
     val replacedItemId: Long?,

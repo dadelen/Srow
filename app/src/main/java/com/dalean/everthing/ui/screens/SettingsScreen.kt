@@ -101,15 +101,20 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -133,17 +138,20 @@ import com.dalean.everthing.ui.MainUiState
 import com.dalean.everthing.ui.components.Haptics
 import com.dalean.everthing.ui.components.LocalAppearanceTransition
 import com.dalean.everthing.ui.components.IosCard
+import com.dalean.everthing.ui.components.IosCardRole
 import com.dalean.everthing.ui.components.IosConfirmSheet
 import com.dalean.everthing.ui.components.IosFormInputRow
 import com.dalean.everthing.ui.components.IosGroupedDivider
 import com.dalean.everthing.ui.components.IosIcons
 import com.dalean.everthing.ui.components.IosModalSheet
+import com.dalean.everthing.ui.components.IosSectionHeader
 import com.dalean.everthing.ui.components.IosSlidingSegmentedControl
 import com.dalean.everthing.ui.components.IosSwitch
 import com.dalean.everthing.ui.components.IosValueRow
 import com.dalean.everthing.ui.components.LocalIosSheetDismiss
 import com.dalean.everthing.ui.components.RowAccessory
 import com.dalean.everthing.ui.components.SegmentedItem
+import com.dalean.everthing.ui.components.StatusBarFadeOverlay
 import com.dalean.everthing.ui.components.ToastTone
 import com.dalean.everthing.ui.components.vintagePaperBackground
 import com.dalean.everthing.ui.theme.EverthingDimens
@@ -307,18 +315,19 @@ fun SettingsScreen(
         }
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .vintagePaperBackground(),
-        contentPadding = PaddingValues(
-            start = EverthingDimens.ScreenHorizontalPadding,
-            end = EverthingDimens.ScreenHorizontalPadding,
-            bottom = bottomPadding,
-        ),
-        verticalArrangement = Arrangement.spacedBy(22.dp),
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .vintagePaperBackground(),
+            contentPadding = PaddingValues(
+                start = EverthingDimens.ScreenHorizontalPadding,
+                end = EverthingDimens.ScreenHorizontalPadding,
+                bottom = bottomPadding,
+            ),
+            verticalArrangement = Arrangement.spacedBy(22.dp),
+        ) {
         // 外观（卡片化容器：界面风格预览卡 + 颜色模式滑块）
         item(key = "appearance") {
             Box(
@@ -363,6 +372,7 @@ fun SettingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 52.dp)
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
@@ -408,6 +418,7 @@ fun SettingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 52.dp)
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
@@ -423,7 +434,7 @@ fun SettingsScreen(
                             )
                             Box(
                                 modifier = Modifier
-                                    .size(28.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
                                     .clickable { showDailyCostTierRuleSheet = true },
                                 contentAlignment = Alignment.Center,
@@ -431,7 +442,7 @@ fun SettingsScreen(
                                 Icon(
                                     imageVector = IosIcons.Info,
                                     contentDescription = "查看新购阶梯过滤规则",
-                                    tint = palette.textTertiary,
+                                    tint = palette.textSecondary,
                                     modifier = Modifier.size(16.dp),
                                 )
                             }
@@ -452,36 +463,45 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     cornerRadius = EverthingDimens.ItemCardRadius,
                     contentPadding = PaddingValues(0.dp),
+                    role = IosCardRole.GROUPED,
                 ) {
                     IosValueRow(
                         label = "导出备份",
-                        value = "",
-                        accessory = RowAccessory.NONE,
+                        value = "JSON 备份文件",
+                        accessory = RowAccessory.CHEVRON,
                         onClick = onExportBackupClick,
                     )
                     IosGroupedDivider()
                     IosValueRow(
                         label = "导入恢复",
                         value = "",
-                        accessory = RowAccessory.NONE,
+                        accessory = RowAccessory.CHEVRON,
                         onClick = onImportBackupClick,
                     )
                 }
             }
         }
 
-        // 关于（检查更新，行内原位反馈）
+        // 关于（版本信息与检查更新分层）
         item(key = "about") {
             SettingsSection(title = "关于") {
                 IosCard(
                     modifier = Modifier.fillMaxWidth(),
                     cornerRadius = EverthingDimens.ItemCardRadius,
                     contentPadding = PaddingValues(0.dp),
+                    role = IosCardRole.GROUPED,
                 ) {
+                    IosValueRow(
+                        label = "当前版本",
+                        value = "v$versionName",
+                        accessory = RowAccessory.NONE,
+                    )
+                    IosGroupedDivider()
                     val isChecking = updateCheckState == UpdateCheckInlineState.Checking
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .heightIn(min = 52.dp)
                             .clickable(enabled = !isChecking) {
                                 updateCheckState = UpdateCheckInlineState.Checking
                                 scope.launch {
@@ -525,24 +545,12 @@ fun SettingsScreen(
                         ) { status ->
                             when (status) {
                                 UpdateCheckInlineState.Idle -> {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        Text(
-                                            text = "v$versionName",
-                                            fontSize = 15.sp,
-                                            color = palette.textSecondary,
-                                            style = TextStyle(fontFeatureSettings = "tnum"),
-                                            maxLines = 1,
-                                        )
-                                        Icon(
-                                            imageVector = IosIcons.ChevronRight,
-                                            contentDescription = null,
-                                            tint = palette.textTertiary.copy(alpha = 0.72f),
-                                            modifier = Modifier.size(14.dp),
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = IosIcons.ChevronRight,
+                                        contentDescription = null,
+                                        tint = palette.textTertiary.copy(alpha = 0.72f),
+                                        modifier = Modifier.size(14.dp),
+                                    )
                                 }
                                 UpdateCheckInlineState.Checking -> {
                                     Row(
@@ -611,7 +619,7 @@ fun SettingsScreen(
 
         item(key = "footer") {
             Text(
-                text = "Stow · v$versionName",
+                text = "Stow",
                 fontSize = 12.sp,
                 color = palette.textTertiary,
                 textAlign = TextAlign.Center,
@@ -620,6 +628,9 @@ fun SettingsScreen(
                     .padding(top = 4.dp),
             )
         }
+        }
+
+        StatusBarFadeOverlay(modifier = Modifier.align(Alignment.TopCenter))
     }
 
     if (showCooldownSheet) {
@@ -746,15 +757,8 @@ private fun SettingsSection(
     title: String,
     content: @Composable () -> Unit,
 ) {
-    val palette = LocalEverthingPalette.current
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-            text = title,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = palette.textSecondary,
-            modifier = Modifier.padding(start = 16.dp),
-        )
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        IosSectionHeader(title = title)
         content()
     }
 }
@@ -783,90 +787,94 @@ private fun AppearanceSectionCard(
         }
     }
 
-    IosCard(
-        modifier = Modifier.fillMaxWidth(),
-        cornerRadius = EverthingDimens.ItemCardRadius,
-        contentPadding = PaddingValues(0.dp),
-    ) {
-        // Upper section: visual skin preview cards
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // Card 1: 界面风格预览卡
+        IosCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = EverthingDimens.ItemCardRadius,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+            role = IosCardRole.GROUPED,
         ) {
-            Text(
-                text = "界面风格",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.textSecondary,
-                modifier = Modifier.padding(start = 2.dp),
-            )
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                AppSkin.entries.forEach { skin ->
-                    SkinPreviewCard(
-                        skin = skin,
-                        isSelected = skin == selectedSkin,
-                        isDarkPreview = palette.isDark,
-                        onClick = {
-                            if (skin != selectedSkin) {
-                                if (appearanceTransition != null) {
-                                    appearanceTransition.trigger { onSelectSkin(skin) }
-                                } else {
-                                    onSelectSkin(skin)
+                Text(
+                    text = "界面风格",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textSecondary,
+                    modifier = Modifier.padding(start = 2.dp),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AppSkin.entries.forEach { skin ->
+                        SkinPreviewCard(
+                            skin = skin,
+                            isSelected = skin == selectedSkin,
+                            isDarkPreview = palette.isDark,
+                            onClick = {
+                                if (skin != selectedSkin) {
+                                    if (appearanceTransition != null) {
+                                        appearanceTransition.trigger { onSelectSkin(skin) }
+                                    } else {
+                                        onSelectSkin(skin)
+                                    }
                                 }
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                    )
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
             }
         }
 
-        IosGroupedDivider()
-
-        // Lower section: color mode segmented control inside card (preserves track contrast in dark themes)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+        // Card 2: 颜色模式独立成组
+        IosCard(
+            modifier = Modifier.fillMaxWidth(),
+            cornerRadius = EverthingDimens.ItemCardRadius,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 14.dp),
+            role = IosCardRole.GROUPED,
         ) {
-            Text(
-                text = "颜色模式",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.textSecondary,
-                modifier = Modifier.padding(start = 2.dp),
-            )
-            IosSlidingSegmentedControl(
-                segmentedItems = modeItems,
-                selectedIndex = modes.indexOf(selectedThemeMode).coerceAtLeast(0),
-                onSelect = { idx ->
-                    val targetMode = modes[idx]
-                    if (targetMode != selectedThemeMode) {
-                        val currentIsDark = when (selectedThemeMode) {
-                            ThemeMode.SYSTEM -> systemIsDark
-                            ThemeMode.LIGHT -> false
-                            ThemeMode.DARK -> true
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "颜色模式",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textSecondary,
+                    modifier = Modifier.padding(start = 2.dp),
+                )
+                IosSlidingSegmentedControl(
+                    segmentedItems = modeItems,
+                    selectedIndex = modes.indexOf(selectedThemeMode).coerceAtLeast(0),
+                    onSelect = { idx ->
+                        val targetMode = modes[idx]
+                        if (targetMode != selectedThemeMode) {
+                            val currentIsDark = when (selectedThemeMode) {
+                                ThemeMode.SYSTEM -> systemIsDark
+                                ThemeMode.LIGHT -> false
+                                ThemeMode.DARK -> true
+                            }
+                            val targetIsDark = when (targetMode) {
+                                ThemeMode.SYSTEM -> systemIsDark
+                                ThemeMode.LIGHT -> false
+                                ThemeMode.DARK -> true
+                            }
+                            if (appearanceTransition != null && currentIsDark != targetIsDark) {
+                                appearanceTransition.trigger { onSelectThemeMode(targetMode) }
+                            } else {
+                                onSelectThemeMode(targetMode)
+                            }
                         }
-                        val targetIsDark = when (targetMode) {
-                            ThemeMode.SYSTEM -> systemIsDark
-                            ThemeMode.LIGHT -> false
-                            ThemeMode.DARK -> true
-                        }
-                        if (appearanceTransition != null && currentIsDark != targetIsDark) {
-                            appearanceTransition.trigger { onSelectThemeMode(targetMode) }
-                        } else {
-                            onSelectThemeMode(targetMode)
-                        }
-                    }
-                },
-                height = 40.dp,
-            )
+                    },
+                    height = 40.dp,
+                )
+            }
         }
     }
 }
@@ -890,10 +898,6 @@ private fun SkinPreviewCard(
     // stay frame-synced with the surrounding card without leaving a white flash behind labels.
     val borderColor = if (isSelected) accentColor else palette.hairline
     val labelBgColor = if (isSelected) palette.card else palette.secondaryContainer.copy(alpha = 0.28f)
-    val previewRes = when (skin) {
-        AppSkin.DEFAULT -> R.drawable.skin_preview_default
-        AppSkin.VINTAGE_STAMP -> R.drawable.skin_preview_vintage
-    }
 
     Column(
         modifier = modifier
@@ -919,25 +923,13 @@ private fun SkinPreviewCard(
                 }
             },
     ) {
-        Box(
+        SkinPreviewArtwork(
+            skin = skin,
+            isDark = isDarkPreview,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(84.dp),
-        ) {
-            Image(
-                painter = painterResource(id = previewRes),
-                contentDescription = "${skin.label}预览",
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-            if (isDarkPreview) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.14f)),
-                )
-            }
-        }
+        )
         HorizontalDivider(
             thickness = 0.5.dp,
             color = palette.hairline,
@@ -981,6 +973,244 @@ private fun SkinPreviewCard(
             }
         }
     }
+}
+
+@Composable
+private fun SkinPreviewArtwork(
+    skin: AppSkin,
+    isDark: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val isVintage = skin == AppSkin.VINTAGE_STAMP
+    val bgColor = when {
+        isVintage && isDark -> Color(0xFF181715)
+        isVintage -> Color(0xFFF2ECE0)
+        isDark -> Color(0xFF0E0E10)
+        else -> Color(0xFFF0F1F5)
+    }
+    val cardColor = when {
+        isVintage && isDark -> Color(0xFF25221E)
+        isVintage -> Color(0xFFFCFBF7)
+        isDark -> Color(0xFF1E1E21)
+        else -> Color(0xFFFFFFFF)
+    }
+    val borderColor = when {
+        isVintage && isDark -> Color(0xFF6B6257)
+        isVintage -> Color(0xFFB5A896)
+        isDark -> Color(0xFF333338)
+        else -> Color(0xFFE0E2E8)
+    }
+    val primaryBar = when {
+        isVintage && isDark -> Color(0xFFD8D1C6)
+        isVintage -> Color(0xFF475A66)
+        isDark -> Color(0xFFE5E5EA)
+        else -> Color(0xFF2C2C2E)
+    }
+    val secondaryBar = when {
+        isVintage && isDark -> Color(0xFF6E675E)
+        isVintage -> Color(0xFFC8BFB0)
+        isDark -> Color(0xFF4A4A4F)
+        else -> Color(0xFFD2D5DC)
+    }
+    val terracottaBand = if (isDark) Color(0xFF864E48) else Color(0xFF8C534E)
+    val sageBand = if (isDark) Color(0xFF476356) else Color(0xFF4C665B)
+    val postmarkInk = if (isDark) Color(0xFF9C8D7A) else Color(0xFF9B8874)
+
+    Box(
+        modifier = modifier
+            .background(bgColor)
+            .semantics {
+                contentDescription = "${skin.label}预览"
+            }
+            .drawWithCache {
+                val w = size.width
+                val h = size.height
+                val padX = w * 0.16f
+                val padY = h * 0.13f
+                val contentW = w - padX * 2f
+                val heroH = h * 0.25f
+                val gap = h * 0.08f
+                val gridTop = padY + heroH + gap
+                val gridH = (h - gridTop - padY).coerceAtLeast(16f)
+                val colGap = w * 0.055f
+                val cardW = (contentW - colGap) / 2f
+
+                val stroke09 = Stroke(width = 0.9.dp.toPx())
+                val stroke05 = Stroke(width = 0.5.dp.toPx())
+                val stroke07 = Stroke(width = 0.7.dp.toPx())
+                val stroke055 = Stroke(width = 0.55.dp.toPx())
+                val stroke06 = Stroke(width = 0.6.dp.toPx())
+                val perfStroke = Stroke(
+                    width = 0.9.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(2.2.dp.toPx(), 1.8.dp.toPx()), 0f),
+                )
+                val cr1 = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                val cr15 = CornerRadius(1.5.dp.toPx(), 1.5.dp.toPx())
+                val cr2 = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                val cr3 = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                val cr4 = CornerRadius(4.dp.toPx(), 4.dp.toPx())
+                val cr6 = CornerRadius(6.dp.toPx(), 6.dp.toPx())
+                val innerPad = 2.dp.toPx()
+                val frameInset = 3.dp.toPx()
+                val bands = listOf(terracottaBand, sageBand)
+
+                onDrawBehind {
+                    if (isVintage) {
+                        drawRoundRect(
+                            color = cardColor,
+                            topLeft = Offset(padX, padY),
+                            size = Size(contentW, heroH),
+                            cornerRadius = cr3,
+                        )
+                        drawRoundRect(
+                            color = borderColor,
+                            topLeft = Offset(padX, padY),
+                            size = Size(contentW, heroH),
+                            cornerRadius = cr3,
+                            style = stroke09,
+                        )
+                        drawRoundRect(
+                            color = borderColor.copy(alpha = 0.45f),
+                            topLeft = Offset(padX + innerPad, padY + innerPad),
+                            size = Size(contentW - innerPad * 2f, heroH - innerPad * 2f),
+                            cornerRadius = cr15,
+                            style = stroke05,
+                        )
+                        drawRoundRect(
+                            color = primaryBar,
+                            topLeft = Offset(padX + 6.dp.toPx(), padY + heroH * 0.28f),
+                            size = Size(contentW * 0.34f, 3.dp.toPx()),
+                            cornerRadius = cr2,
+                        )
+                        drawRoundRect(
+                            color = secondaryBar,
+                            topLeft = Offset(padX + 6.dp.toPx(), padY + heroH * 0.62f),
+                            size = Size(contentW * 0.48f, 2.2.dp.toPx()),
+                            cornerRadius = cr2,
+                        )
+                        val pmR = heroH * 0.30f
+                        val pmCx = padX + contentW - pmR - 6.dp.toPx()
+                        val pmCy = padY + heroH * 0.5f
+                        drawCircle(
+                            color = postmarkInk.copy(alpha = 0.55f),
+                            radius = pmR,
+                            center = Offset(pmCx, pmCy),
+                            style = stroke07,
+                        )
+                        drawCircle(
+                            color = terracottaBand.copy(alpha = 0.75f),
+                            radius = pmR * 0.45f,
+                            center = Offset(pmCx, pmCy),
+                        )
+
+                        bands.forEachIndexed { idx, ribbonColor ->
+                            val x = padX + idx * (cardW + colGap)
+                            drawRect(
+                                color = cardColor,
+                                topLeft = Offset(x, gridTop),
+                                size = Size(cardW, gridH),
+                            )
+                            drawRect(
+                                color = borderColor.copy(alpha = 0.75f),
+                                topLeft = Offset(x, gridTop),
+                                size = Size(cardW, gridH),
+                                style = perfStroke,
+                            )
+                            drawRect(
+                                color = borderColor.copy(alpha = 0.45f),
+                                topLeft = Offset(x + frameInset, gridTop + frameInset),
+                                size = Size(cardW - frameInset * 2f, gridH - frameInset * 2f - 4.dp.toPx()),
+                                style = stroke055,
+                            )
+                            drawCircle(
+                                color = postmarkInk.copy(alpha = 0.42f),
+                                radius = 2.6.dp.toPx(),
+                                center = Offset(x + 7.dp.toPx(), gridTop + 7.dp.toPx()),
+                                style = stroke06,
+                            )
+                            drawRoundRect(
+                                color = secondaryBar.copy(alpha = 0.7f),
+                                topLeft = Offset(x + cardW * 0.30f, gridTop + gridH * 0.24f),
+                                size = Size(cardW * 0.40f, gridH * 0.34f),
+                                cornerRadius = cr2,
+                            )
+                            drawRoundRect(
+                                color = ribbonColor,
+                                topLeft = Offset(x + cardW * 0.18f, gridTop + gridH - 8.dp.toPx()),
+                                size = Size(cardW * 0.64f, 5.dp.toPx()),
+                                cornerRadius = cr1,
+                            )
+                        }
+                    } else {
+                        drawRoundRect(
+                            color = cardColor,
+                            topLeft = Offset(padX, padY),
+                            size = Size(contentW, heroH),
+                            cornerRadius = cr6,
+                        )
+                        drawRoundRect(
+                            color = borderColor.copy(alpha = 0.6f),
+                            topLeft = Offset(padX, padY),
+                            size = Size(contentW, heroH),
+                            cornerRadius = cr6,
+                            style = stroke06,
+                        )
+                        drawRoundRect(
+                            color = primaryBar,
+                            topLeft = Offset(padX + 6.dp.toPx(), padY + heroH * 0.28f),
+                            size = Size(contentW * 0.36f, 3.2.dp.toPx()),
+                            cornerRadius = cr2,
+                        )
+                        drawRoundRect(
+                            color = secondaryBar,
+                            topLeft = Offset(padX + 6.dp.toPx(), padY + heroH * 0.64f),
+                            size = Size(contentW * 0.56f, 2.4.dp.toPx()),
+                            cornerRadius = cr2,
+                        )
+                        drawCircle(
+                            color = secondaryBar,
+                            radius = 3.dp.toPx(),
+                            center = Offset(padX + contentW - 8.dp.toPx(), padY + heroH * 0.42f),
+                        )
+
+                        repeat(2) { idx ->
+                            val x = padX + idx * (cardW + colGap)
+                            drawRoundRect(
+                                color = cardColor,
+                                topLeft = Offset(x, gridTop),
+                                size = Size(cardW, gridH),
+                                cornerRadius = cr6,
+                            )
+                            drawRoundRect(
+                                color = borderColor.copy(alpha = 0.6f),
+                                topLeft = Offset(x, gridTop),
+                                size = Size(cardW, gridH),
+                                cornerRadius = cr6,
+                                style = stroke06,
+                            )
+                            drawRoundRect(
+                                color = secondaryBar.copy(alpha = 0.75f),
+                                topLeft = Offset(x + 5.dp.toPx(), gridTop + 5.dp.toPx()),
+                                size = Size(cardW * 0.28f, 2.4.dp.toPx()),
+                                cornerRadius = cr15,
+                            )
+                            drawRoundRect(
+                                color = secondaryBar.copy(alpha = 0.55f),
+                                topLeft = Offset(x + cardW * 0.30f, gridTop + gridH * 0.28f),
+                                size = Size(cardW * 0.40f, gridH * 0.32f),
+                                cornerRadius = cr4,
+                            )
+                            drawRoundRect(
+                                color = primaryBar.copy(alpha = 0.80f),
+                                topLeft = Offset(x + cardW * 0.24f, gridTop + gridH - 8.dp.toPx()),
+                                size = Size(cardW * 0.52f, 3.dp.toPx()),
+                                cornerRadius = cr15,
+                            )
+                        }
+                    }
+                }
+            },
+    )
 }
 
 @Composable
@@ -1235,12 +1465,12 @@ private fun CategoryManageSheet(
                                 ) { idx, cat ->
                                     val count = usageCounts[cat.id] ?: 0
                                     val isDragging = draggingId == cat.id
-                                    val liftScale by animateFloatAsState(
+                                    val liftScaleState = animateFloatAsState(
                                         targetValue = if (isDragging) 1.02f else 1f,
                                         animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
                                         label = "catDragScale",
                                     )
-                                    val liftElevation by animateDpAsState(
+                                    val liftElevationState = animateDpAsState(
                                         targetValue = if (isDragging) 6.dp else 0.dp,
                                         animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
                                         label = "catDragElev",
@@ -1260,10 +1490,11 @@ private fun CategoryManageSheet(
                                             .zIndex(if (isDragging) 1f else 0f)
                                             .onSizeChanged { rowHeights[cat.id] = it.height }
                                             .graphicsLayer {
+                                                val s = liftScaleState.value
                                                 translationY = if (isDragging) dragOffsetY else 0f
-                                                scaleX = liftScale
-                                                scaleY = liftScale
-                                                shadowElevation = with(density) { liftElevation.toPx() }
+                                                scaleX = s
+                                                scaleY = s
+                                                shadowElevation = liftElevationState.value.toPx()
                                             }
                                             .background(
                                                 if (isDragging) palette.card else Color.Transparent,
@@ -2259,7 +2490,7 @@ private fun parseInlineMarkdown(
 }
 
 @Composable
-private fun DailyCostTierRuleSheet(
+internal fun DailyCostTierRuleSheet(
     onDismiss: () -> Unit,
 ) {
     val palette = LocalEverthingPalette.current

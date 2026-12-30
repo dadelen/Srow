@@ -144,33 +144,35 @@ private fun AssetOverviewContent(
     val isVintage = appSkin == AppSkin.VINTAGE_STAMP
     val isDark = VintageWidgetRenderer.isDarkForWidget(context, themeMode)
 
-    val bgColor = if (isVintage) {
-        ColorProvider(day = Color(0xFFFAF6EC), night = Color(0xFF241F1B))
-    } else {
-        ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF1C1C1E))
+    fun fixedColor(c: Color) = ColorProvider(day = c, night = c)
+    val bgColor = when {
+        isVintage && isDark -> fixedColor(Color(0xFF241F1B))
+        isVintage -> fixedColor(Color(0xFFFAF6EC))
+        isDark -> fixedColor(Color(0xFF1C1C1E))
+        else -> fixedColor(Color(0xFFFFFFFF))
     }
-    val dividerColor = if (isVintage) {
-        ColorProvider(day = Color(0x33685746), night = Color(0x33E3D4BE))
-    } else {
-        ColorProvider(day = Color(0x14000000), night = Color(0x1FFFFFFF))
+    val dividerColor = when {
+        isVintage && isDark -> fixedColor(Color(0x33E3D4BE))
+        isVintage -> fixedColor(Color(0x33685746))
+        isDark -> fixedColor(Color(0x1FFFFFFF))
+        else -> fixedColor(Color(0x14000000))
     }
-    val textPrimary = if (isVintage) {
-        if (isDark) ColorProvider(day = Color(0xFFF0E7D8), night = Color(0xFFF0E7D8))
-        else ColorProvider(day = Color(0xFF2A231D), night = Color(0xFF2A231D))
-    } else {
-        ColorProvider(day = Color(0xFF000000), night = Color(0xFFFFFFFF))
+    val textPrimary = when {
+        isVintage && isDark -> fixedColor(Color(0xFFF0E7D8))
+        isVintage -> fixedColor(Color(0xFF2A231D))
+        isDark -> fixedColor(Color(0xFFFFFFFF))
+        else -> fixedColor(Color(0xFF1C1C1E))
     }
-    val textSecondary = if (isVintage) {
-        if (isDark) ColorProvider(day = Color(0xFFB3A694), night = Color(0xFFB3A694))
-        else ColorProvider(day = Color(0xFF6D6155), night = Color(0xFF6D6155))
-    } else {
-        ColorProvider(day = Color(0xFF6C6C70), night = Color(0xFF8E8E93))
+    val textSecondary = when {
+        isVintage && isDark -> fixedColor(Color(0xFFB5AFA5))
+        isVintage -> fixedColor(Color(0xFF5A554E))
+        isDark -> fixedColor(Color(0xFFA6A6AC))
+        else -> fixedColor(Color(0xFF5C5C62))
     }
-    val brandColor = if (isVintage) {
-        if (isDark) ColorProvider(day = Color(0xFFD16A5B), night = Color(0xFFD16A5B))
-        else ColorProvider(day = Color(0xFFA24336), night = Color(0xFFA24336))
-    } else {
-        textSecondary
+    val brandColor = when {
+        isVintage && isDark -> fixedColor(Color(0xFFD16A5B))
+        isVintage -> fixedColor(Color(0xFFA24336))
+        else -> textSecondary
     }
     val fontFamily = if (isVintage) FontFamily.Serif else null
 
@@ -182,10 +184,13 @@ private fun AssetOverviewContent(
     }
 
     val dailyText = "¥${CostCalculator.formatYuanDoubleCompact(summary.activeDailyCostCents)}/天"
+    val isNarrow = size.width.value in 1f..220f
     val statusText = buildString {
         append("在役 ${summary.activeCount}")
-        if (summary.soldCount > 0) append(" · 售出 ${summary.soldCount}")
-        if (summary.retiredCount > 0) append(" · 退役 ${summary.retiredCount}")
+        if (!isNarrow) {
+            if (summary.soldCount > 0) append(" · 售出 ${summary.soldCount}")
+            if (summary.retiredCount > 0) append(" · 退役 ${summary.retiredCount}")
+        }
     }
 
     val containerModifier = if (isVintage) {
@@ -195,7 +200,7 @@ private fun AssetOverviewContent(
                 widthDp = size.width.value.takeIf { it > 0f } ?: 280f,
                 heightDp = size.height.value.takeIf { it > 0f } ?: 130f,
                 isDark = isDark,
-                showPostmark = true,
+                showPostmark = !isNarrow,
             )
         }
         GlanceModifier
@@ -276,10 +281,10 @@ private fun AssetOverviewContent(
             verticalAlignment = Alignment.Vertical.CenterVertically,
         ) {
             Text(
-                text = "日均 ",
+                text = "在役日均 ",
                 style = TextStyle(
                     color = textSecondary,
-                    fontSize = 12.sp,
+                    fontSize = 11.5.sp,
                     fontFamily = fontFamily,
                 ),
                 maxLines = 1,

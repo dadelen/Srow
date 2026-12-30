@@ -2,6 +2,7 @@ package com.dalean.everthing.ui.components
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.util.LruCache
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -32,9 +33,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageBitmapConfig
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -43,6 +47,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
@@ -50,7 +56,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dalean.everthing.R
@@ -58,10 +66,12 @@ import com.dalean.everthing.ui.theme.EverthingMotion
 import com.dalean.everthing.ui.theme.EverthingPalette
 import com.dalean.everthing.ui.theme.LocalEverthingPalette
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 private val VintageLightImageFilter: ColorFilter = run {
@@ -126,6 +136,139 @@ internal object VintagePaperBrushCache {
         return cachedBrush
     }
 }
+
+/**
+ * Bounded pixel-exact raster cache for static vintage letterpress & perforated stamp surfaces.
+ * Turns expensive per-frame non-convex stencil clipPath + ImageShader + multi-circle loops
+ * into a single 1:1 native-pixel GPU texture blit with zero visual difference.
+ */
+internal object VintageRasterCache {
+    private const val MAX_CACHE_KB = 12 * 1024 // 12 MB cap across all static vintage surfaces
+    private val cache = object : LruCache<Any, ImageBitmap>(MAX_CACHE_KB) {
+        override fun sizeOf(key: Any, value: ImageBitmap): Int {
+            return ((value.width.toLong() * value.height.toLong() * 4L) / 1024L)
+                .toInt()
+                .coerceAtLeast(1)
+        }
+    }
+
+    fun getOrBake(
+        key: Any,
+        widthPx: Int,
+        heightPx: Int,
+        padPx: Int,
+        density: Density,
+        layoutDirection: LayoutDirection,
+        draw: DrawScope.() -> Unit,
+    ): ImageBitmap? {
+        if (widthPx <= 0 || heightPx <= 0) return null
+        cache.get(key)?.let { return it }
+        val totalW = widthPx + padPx * 2
+        val totalH = heightPx + padPx * 2
+        val estimatedKb = (totalW.toLong() * totalH.toLong() * 4L) / 1024L
+        if (totalW > 4096 || totalH > 4096 || estimatedKb > 4096L) return null
+        val bitmap = runCatching {
+            ImageBitmap(totalW, totalH, ImageBitmapConfig.Argb8888)
+        }.getOrNull() ?: return null
+        val canvas = Canvas(bitmap)
+        CanvasDrawScope().draw(
+            density = density,
+            layoutDirection = layoutDirection,
+            canvas = canvas,
+            size = Size(totalW.toFloat(), totalH.toFloat()),
+        ) {
+            translate(left = padPx.toFloat(), top = padPx.toFloat()) {
+                draw()
+            }
+        }
+        cache.put(key, bitmap)
+        return bitmap
+    }
+}
+
+internal data class BatchedGrainPaths(
+    val lowPath: Path,
+    val midPath: Path,
+    val highPath: Path,
+    val hasLow: Boolean,
+    val hasMid: Boolean,
+    val hasHigh: Boolean,
+)
+
+/**
+ * Batches dozens of tiny letterpress ink-bleed circles into at most 3 Paths by alpha tier,
+ * eliminating per-frame drawCircle loops & Color.copy() allocations.
+ */
+internal fun batchLetterpressGrains(grains: List<LetterpressGrain>): BatchedGrainPaths {
+    val low = Path()
+    val mid = Path()
+    val high = Path()
+    var hasLow = false
+    var hasMid = false
+    var hasHigh = false
+    for (g in grains) {
+        val r = g.radius
+        val rect = Rect(g.center.x - r, g.center.y - r, g.center.x + r, g.center.y + r)
+        when {
+            g.alphaScale < 0.34f -> {
+                low.addOval(rect)
+                hasLow = true
+            }
+            g.alphaScale < 0.46f -> {
+                mid.addOval(rect)
+                hasMid = true
+            }
+            else -> {
+                high.addOval(rect)
+                hasHigh = true
+            }
+        }
+    }
+    return BatchedGrainPaths(low, mid, high, hasLow, hasMid, hasHigh)
+}
+
+internal fun DrawScope.drawBatchedGrains(
+    batched: BatchedGrainPaths,
+    baseColor: Color,
+    alphaMultiplier: Float = 1f,
+) {
+    val a = baseColor.alpha * alphaMultiplier
+    if (batched.hasLow) {
+        drawPath(batched.lowPath, color = baseColor.copy(alpha = (a * 0.28f).coerceIn(0f, 1f)))
+    }
+    if (batched.hasMid) {
+        drawPath(batched.midPath, color = baseColor.copy(alpha = (a * 0.40f).coerceIn(0f, 1f)))
+    }
+    if (batched.hasHigh) {
+        drawPath(batched.highPath, color = baseColor.copy(alpha = (a * 0.52f).coerceIn(0f, 1f)))
+    }
+}
+
+private data class StampPaperCacheKey(
+    val wPx: Int,
+    val hPx: Int,
+    val paperArgb: ULong,
+    val edgeArgb: ULong,
+    val isDark: Boolean,
+    val toothRadiusBits: Int,
+    val toothPitchBits: Int,
+    val hasPaperBrush: Boolean,
+)
+
+private data class PostmarkCacheKey(
+    val wPx: Int,
+    val hPx: Int,
+    val inkArgb: ULong,
+    val paperArgb: ULong,
+    val seed: Int,
+)
+
+private data class TicketCacheKey(
+    val wPx: Int,
+    val hPx: Int,
+    val ticketArgb: ULong,
+    val hasPaperBrush: Boolean,
+)
 
 /**
  * Tiled warm parchment paper background when Vintage Stamp skin is active;
@@ -618,7 +761,57 @@ internal fun buildLetterpressWavePath(
 }
 
 /**
- * Draws the vintage double-line notched archival card background (used by IosCard globally
+ * Lightweight single-border paper container for Vintage Stamp grouped forms, settings, and
+ * standard list cards — keeps warm paper texture without competing with hero archival cards
+ * or postage stamp grid tiles.
+ */
+fun Modifier.vintageGroupedCardSurface(
+    cardColor: Color,
+    borderColor: Color,
+    isDark: Boolean,
+    cornerRadius: Dp = 10.dp,
+): Modifier = composed {
+    val context = LocalContext.current
+    val paperBrush = remember(context) { VintagePaperBrushCache.get(context) }
+    drawWithCache {
+        val crPx = cornerRadius.toPx()
+        val outerCr = CornerRadius(crPx, crPx)
+        val stroke = Stroke(width = 0.85.dp.toPx())
+        val paperGrainAlpha = if (isDark) 0.06f else 0.16f
+        val strokeColor = borderColor.copy(alpha = borderColor.alpha * 0.72f)
+        val half = 0.45.dp.toPx()
+        val insetSize = Size(
+            width = (size.width - half * 2f).coerceAtLeast(1f),
+            height = (size.height - half * 2f).coerceAtLeast(1f),
+        )
+
+        onDrawBehind {
+            drawRoundRect(
+                color = cardColor,
+                size = size,
+                cornerRadius = outerCr,
+            )
+            if (paperBrush != null) {
+                drawRoundRect(
+                    brush = paperBrush,
+                    size = size,
+                    cornerRadius = outerCr,
+                    alpha = paperGrainAlpha,
+                )
+            }
+            drawRoundRect(
+                color = strokeColor,
+                topLeft = Offset(half, half),
+                size = insetSize,
+                cornerRadius = outerCr,
+                style = stroke,
+            )
+        }
+    }
+}
+
+/**
+ * Draws the vintage double-line notched archival card background (used by Hero/Overlay IosCard
  * in Vintage Stamp skin) with subtle cotton-paper grain and real irregular letterpress strokes.
  */
 fun Modifier.vintageArchivalCardSurface(
@@ -666,17 +859,19 @@ fun Modifier.vintageArchivalCardSurface(
             gapChance = 0.14f,
             seed = cardSeed xor 0x9E37,
         )
-        val outerEdgeGrains = buildRectEdgeGrains(
-            left = crPx * 0.55f,
-            top = 0.6.dp.toPx(),
-            right = (size.width - crPx * 0.55f).coerceAtLeast(crPx * 0.55f + 2f),
-            bottom = (size.height - 0.6.dp.toPx()).coerceAtLeast(2f),
-            spacingPx = 5.5.dp.toPx(),
-            spreadPx = 1.15.dp.toPx(),
-            minRadiusPx = 0.30.dp.toPx(),
-            maxRadiusPx = 0.62.dp.toPx(),
-            densityChance = 0.62f,
-            seed = cardSeed xor 0x22B5,
+        val batchedOuterGrains = batchLetterpressGrains(
+            buildRectEdgeGrains(
+                left = crPx * 0.55f,
+                top = 0.6.dp.toPx(),
+                right = (size.width - crPx * 0.55f).coerceAtLeast(crPx * 0.55f + 2f),
+                bottom = (size.height - 0.6.dp.toPx()).coerceAtLeast(2f),
+                spacingPx = 5.5.dp.toPx(),
+                spreadPx = 1.15.dp.toPx(),
+                minRadiusPx = 0.30.dp.toPx(),
+                maxRadiusPx = 0.62.dp.toPx(),
+                densityChance = 0.62f,
+                seed = cardSeed xor 0x22B5,
+            )
         )
 
         val innerPathMain = if (size.width > inset * 4f && size.height > inset * 4f) {
@@ -698,17 +893,6 @@ fun Modifier.vintageArchivalCardSurface(
         val paperGrainAlpha = if (isDark) 0.10f else 0.28f
         val shadowColor = if (isDark) Color.Black.copy(alpha = 0.28f) else Color(0x1A3D2E1E)
         val shadowOffsetY = 2.dp.toPx()
-        val clipRoundPath = Path().apply {
-            addRoundRect(
-                androidx.compose.ui.geometry.RoundRect(
-                    left = 0f,
-                    top = 0f,
-                    right = size.width,
-                    bottom = size.height,
-                    cornerRadius = outerCr,
-                )
-            )
-        }
         val outerColor = outerBorderColor.copy(alpha = outerBorderColor.alpha * 0.85f)
         val outerRoughColor = outerBorderColor.copy(alpha = outerBorderColor.alpha * 0.40f)
         val innerColor = innerBorderColor.copy(alpha = innerBorderColor.alpha * 0.85f)
@@ -726,20 +910,17 @@ fun Modifier.vintageArchivalCardSurface(
                 cornerRadius = outerCr,
             )
             if (paperBrush != null) {
-                clipPath(clipRoundPath) {
-                    drawRect(brush = paperBrush, alpha = paperGrainAlpha)
-                }
-            }
-            // Dual-pass rough letterpress outer border + clinging ink edge grains
-            drawPath(path = outerPathMain, color = outerColor, style = outerStroke)
-            drawPath(path = outerPathRough, color = outerRoughColor, style = outerRoughStroke)
-            outerEdgeGrains.forEach { g ->
-                drawCircle(
-                    color = outerColor.copy(alpha = outerColor.alpha * g.alphaScale),
-                    radius = g.radius,
-                    center = g.center,
+                drawRoundRect(
+                    brush = paperBrush,
+                    size = size,
+                    cornerRadius = outerCr,
+                    alpha = paperGrainAlpha,
                 )
             }
+            // Dual-pass rough letterpress outer border + batched clinging ink edge grains
+            drawPath(path = outerPathMain, color = outerColor, style = outerStroke)
+            drawPath(path = outerPathRough, color = outerRoughColor, style = outerRoughStroke)
+            drawBatchedGrains(batchedOuterGrains, outerColor)
             // Rough letterpress notched inner border
             if (innerPathMain != null) {
                 drawPath(path = innerPathMain, color = innerColor, style = innerStroke)
@@ -762,39 +943,105 @@ fun Modifier.vintageStampPaperSurface(
     val context = LocalContext.current
     val paperBrush = remember(context) { VintagePaperBrushCache.get(context) }
     drawWithCache {
-        val stampPath = buildStampPerforationPath(
-            width = size.width,
-            height = size.height,
-            toothRadius = toothRadius.toPx(),
-            toothPitch = toothPitch.toPx(),
-        )
-        val shadowColor = if (isDark) Color.Black.copy(alpha = 0.36f) else Color(0x223D2E1E)
-        val edgeStroke = Stroke(width = 0.65.dp.toPx())
+        val cardW = size.width
+        val cardH = size.height
+        val wPx = cardW.roundToInt()
+        val hPx = cardH.roundToInt()
+        val toothRadiusPx = toothRadius.toPx()
+        val toothPitchPx = toothPitch.toPx()
         val shadowDx = 0.8.dp.toPx()
         val shadowDy = 2.dp.toPx()
-        val grainAlpha = if (isDark) 0.14f else 0.42f
-        val vignetteBrush = Brush.radialGradient(
-            colors = if (isDark) {
-                listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f))
-            } else {
-                listOf(Color.Transparent, Color(0x145E4831))
-            },
-            center = Offset(size.width * 0.5f, size.height * 0.46f),
-            radius = (size.maxDimension * 0.72f).coerceAtLeast(1f),
+        val padPx = ceil(maxOf(shadowDx, shadowDy, 2.dp.toPx())).toInt()
+
+        val cacheKey = StampPaperCacheKey(
+            wPx = wPx,
+            hPx = hPx,
+            paperArgb = paperColor.value,
+            edgeArgb = edgeColor.value,
+            isDark = isDark,
+            toothRadiusBits = toothRadiusPx.toBits(),
+            toothPitchBits = toothPitchPx.toBits(),
+            hasPaperBrush = paperBrush != null,
         )
 
-        onDrawBehind {
+        val baked = VintageRasterCache.getOrBake(
+            key = cacheKey,
+            widthPx = wPx,
+            heightPx = hPx,
+            padPx = padPx,
+            density = this,
+            layoutDirection = layoutDirection,
+        ) {
+            val stampPath = buildStampPerforationPath(
+                width = cardW,
+                height = cardH,
+                toothRadius = toothRadiusPx,
+                toothPitch = toothPitchPx,
+            )
+            val shadowColor = if (isDark) Color.Black.copy(alpha = 0.36f) else Color(0x223D2E1E)
+            val edgeStroke = Stroke(width = 0.65.dp.toPx())
+            val grainAlpha = if (isDark) 0.14f else 0.42f
+            val cardSize = Size(cardW, cardH)
+            val vignetteBrush = Brush.radialGradient(
+                colors = if (isDark) {
+                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f))
+                } else {
+                    listOf(Color.Transparent, Color(0x145E4831))
+                },
+                center = Offset(cardW * 0.5f, cardH * 0.46f),
+                radius = (maxOf(cardW, cardH) * 0.72f).coerceAtLeast(1f),
+            )
+
             translate(left = shadowDx, top = shadowDy) {
                 drawPath(path = stampPath, color = shadowColor)
             }
             drawPath(path = stampPath, color = paperColor)
             clipPath(stampPath) {
                 if (paperBrush != null) {
-                    drawRect(brush = paperBrush, alpha = grainAlpha)
+                    drawRect(brush = paperBrush, size = cardSize, alpha = grainAlpha)
                 }
-                drawRect(brush = vignetteBrush)
+                drawRect(brush = vignetteBrush, size = cardSize)
             }
             drawPath(path = stampPath, color = edgeColor, style = edgeStroke)
+        }
+
+        if (baked != null) {
+            val drawOffset = Offset(-padPx.toFloat(), -padPx.toFloat())
+            onDrawBehind {
+                drawImage(image = baked, topLeft = drawOffset)
+            }
+        } else {
+            val stampPath = buildStampPerforationPath(
+                width = cardW,
+                height = cardH,
+                toothRadius = toothRadiusPx,
+                toothPitch = toothPitchPx,
+            )
+            val shadowColor = if (isDark) Color.Black.copy(alpha = 0.36f) else Color(0x223D2E1E)
+            val edgeStroke = Stroke(width = 0.65.dp.toPx())
+            val grainAlpha = if (isDark) 0.14f else 0.42f
+            val vignetteBrush = Brush.radialGradient(
+                colors = if (isDark) {
+                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f))
+                } else {
+                    listOf(Color.Transparent, Color(0x145E4831))
+                },
+                center = Offset(cardW * 0.5f, cardH * 0.46f),
+                radius = (size.maxDimension * 0.72f).coerceAtLeast(1f),
+            )
+            onDrawBehind {
+                translate(left = shadowDx, top = shadowDy) {
+                    drawPath(path = stampPath, color = shadowColor)
+                }
+                drawPath(path = stampPath, color = paperColor)
+                clipPath(stampPath) {
+                    if (paperBrush != null) {
+                        drawRect(brush = paperBrush, alpha = grainAlpha)
+                    }
+                    drawRect(brush = vignetteBrush)
+                }
+                drawPath(path = stampPath, color = edgeColor, style = edgeStroke)
+            }
         }
     }
 }
@@ -957,17 +1204,19 @@ fun VintageStampShowcaseFrame(
                     gapChance = 0.04f,
                     seed = frameSeed xor 0x62C9,
                 )
-                val edgeGrains = buildRectEdgeGrains(
-                    left = outerInset,
-                    top = outerInset,
-                    right = this.size.width - outerInset,
-                    bottom = this.size.height - outerInset,
-                    spacingPx = 4.2.dp.toPx(),
-                    spreadPx = 1.15.dp.toPx(),
-                    minRadiusPx = 0.30.dp.toPx(),
-                    maxRadiusPx = 0.65.dp.toPx(),
-                    densityChance = 0.72f,
-                    seed = frameSeed xor 0x44C1,
+                val batchedEdgeGrains = batchLetterpressGrains(
+                    buildRectEdgeGrains(
+                        left = outerInset,
+                        top = outerInset,
+                        right = this.size.width - outerInset,
+                        bottom = this.size.height - outerInset,
+                        spacingPx = 4.2.dp.toPx(),
+                        spreadPx = 1.15.dp.toPx(),
+                        minRadiusPx = 0.30.dp.toPx(),
+                        maxRadiusPx = 0.65.dp.toPx(),
+                        densityChance = 0.72f,
+                        seed = frameSeed xor 0x44C1,
+                    )
                 )
                 val cornerDotRadius = 1.7.dp.toPx()
                 val cornerInset = 9.5.dp.toPx()
@@ -989,13 +1238,7 @@ fun VintageStampShowcaseFrame(
                 val innerLineColor = accentColor.copy(alpha = 0.62f)
                 onDrawBehind {
                     drawPath(path = outerPath, color = accentColor, style = outerStroke)
-                    edgeGrains.forEach { g ->
-                        drawCircle(
-                            color = accentColor.copy(alpha = accentColor.alpha * g.alphaScale),
-                            radius = g.radius,
-                            center = g.center,
-                        )
-                    }
+                    drawBatchedGrains(batchedEdgeGrains, accentColor)
                     if (ornate) {
                         drawRect(
                             color = dashColor,
@@ -1046,7 +1289,6 @@ fun Modifier.vintageStampInnerFrame(
     val outerStroke = Stroke(width = 1.05.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
     val outerRoughStroke = Stroke(width = 0.60.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
     val innerStroke = Stroke(width = 0.65.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-    val innerRoughStroke = Stroke(width = 0.42.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
 
     val outerMainPath = buildLetterpressRectPath(
         left = left,
@@ -1084,67 +1326,32 @@ fun Modifier.vintageStampInnerFrame(
         gapChance = 0.045f,
         seed = seed * 43 + 71,
     )
-    val innerRoughPath = buildLetterpressRectPath(
-        left = iLeft + 0.20.dp.toPx(),
-        top = iTop + 0.20.dp.toPx(),
-        right = iRight - 0.20.dp.toPx(),
-        bottom = iBottom - 0.20.dp.toPx(),
-        stepPx = stepPx * 1.15f,
-        jitterPx = jitterPx * 1.2f,
-        gapChance = 0.18f,
-        seed = seed * 59 + 97,
+
+    // Fine ink-bleed edge grains batched into <= 3 Paths
+    val batchedOuterGrains = batchLetterpressGrains(
+        buildRectEdgeGrains(
+            left = left,
+            top = top,
+            right = right,
+            bottom = bottom,
+            spacingPx = 6.0.dp.toPx(),
+            spreadPx = 0.80.dp.toPx(),
+            minRadiusPx = 0.22.dp.toPx(),
+            maxRadiusPx = 0.44.dp.toPx(),
+            densityChance = 0.34f,
+            seed = seed * 73 + 301,
+        )
     )
 
-    // Fine ink-bleed edge grains clinging tightly along both outer and inner borders
-    val outerGrains = buildRectEdgeGrains(
-        left = left,
-        top = top,
-        right = right,
-        bottom = bottom,
-        spacingPx = 3.4.dp.toPx(),
-        spreadPx = 1.25.dp.toPx(),
-        minRadiusPx = 0.30.dp.toPx(),
-        maxRadiusPx = 0.68.dp.toPx(),
-        densityChance = 0.78f,
-        seed = seed * 73 + 301,
-    )
-    val innerGrains = buildRectEdgeGrains(
-        left = iLeft,
-        top = iTop,
-        right = iRight,
-        bottom = iBottom,
-        spacingPx = 4.6.dp.toPx(),
-        spreadPx = 0.95.dp.toPx(),
-        minRadiusPx = 0.26.dp.toPx(),
-        maxRadiusPx = 0.52.dp.toPx(),
-        densityChance = 0.58f,
-        seed = seed * 89 + 409,
-    )
-
-    val outerColor = inkColor.copy(alpha = inkColor.alpha * 0.62f)
-    val outerRoughColor = inkColor.copy(alpha = inkColor.alpha * 0.32f)
-    val innerColor = inkColor.copy(alpha = inkColor.alpha * 0.38f)
-    val innerRoughColor = inkColor.copy(alpha = inkColor.alpha * 0.20f)
+    val outerColor = inkColor.copy(alpha = inkColor.alpha * 0.44f)
+    val outerRoughColor = inkColor.copy(alpha = inkColor.alpha * 0.16f)
+    val innerColor = inkColor.copy(alpha = inkColor.alpha * 0.16f)
 
     onDrawBehind {
         drawPath(path = outerMainPath, color = outerColor, style = outerStroke)
         drawPath(path = outerRoughPath, color = outerRoughColor, style = outerRoughStroke)
-        outerGrains.forEach { g ->
-            drawCircle(
-                color = outerColor.copy(alpha = outerColor.alpha * g.alphaScale),
-                radius = g.radius,
-                center = g.center,
-            )
-        }
+        drawBatchedGrains(batchedOuterGrains, outerColor)
         drawPath(path = innerMainPath, color = innerColor, style = innerStroke)
-        drawPath(path = innerRoughPath, color = innerRoughColor, style = innerRoughStroke)
-        innerGrains.forEach { g ->
-            drawCircle(
-                color = innerColor.copy(alpha = innerColor.alpha * g.alphaScale),
-                radius = g.radius,
-                center = g.center,
-            )
-        }
     }
 }
 
@@ -1163,106 +1370,115 @@ fun VintageDaysPostmarkBadge(
     alertColor: Color = LocalEverthingPalette.current.amber,
     modifier: Modifier = Modifier,
 ) {
-    val diameter = 39.dp
-    val waveExtend = 28.dp
+    val diameter = 37.dp
+    val waveExtend = 21.dp
     Box(
         modifier = modifier
             .width(diameter + waveExtend)
             .height(diameter)
             .graphicsLayer { rotationZ = -7f },
     ) {
-        // Vector postmark rings + wavy cancellation lines drawn strictly in cached draw phase
+        // Vector postmark rings + wavy cancellation lines baked once into bounded native-pixel cache
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .drawWithCache {
-                    val r = (diameter.toPx() * 0.5f) - 1.dp.toPx()
-                    val cx = diameter.toPx() * 0.5f
-                    val cy = size.height * 0.5f
-                    val innerR = r - 2.6.dp.toPx()
-                    val jitterPx = 0.28.dp.toPx()
+                    val wPx = size.width.roundToInt()
+                    val hPx = size.height.roundToInt()
+                    val badgeH = size.height
                     val stampSeed = text.hashCode() xor 0x2F6B
-
-                    val outerStroke = Stroke(width = 0.95.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    val outerRoughStroke = Stroke(width = 0.50.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    val innerStroke = Stroke(width = 0.56.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-
-                    val outerRingPath = buildLetterpressCirclePath(cx, cy, r, jitterPx, 0.04f, stampSeed + 1)
-                    val outerRingRoughPath = buildLetterpressCirclePath(cx + 0.20.dp.toPx(), cy + 0.16.dp.toPx(), r - 0.14.dp.toPx(), jitterPx * 1.25f, 0.18f, stampSeed + 7)
-                    val innerRingPath = buildLetterpressCirclePath(cx, cy, innerR, jitterPx * 0.85f, 0.05f, stampSeed + 13)
-                    val ringGrains = buildCircleEdgeGrains(
-                        cx = cx,
-                        cy = cy,
-                        radius = r,
-                        spreadPx = 1.05.dp.toPx(),
-                        minRadiusPx = 0.25.dp.toPx(),
-                        maxRadiusPx = 0.55.dp.toPx(),
-                        count = 30,
-                        seed = stampSeed + 17,
+                    val padPx = ceil(2.dp.toPx()).toInt()
+                    val cacheKey = PostmarkCacheKey(
+                        wPx = wPx,
+                        hPx = hPx,
+                        inkArgb = inkColor.value,
+                        paperArgb = paperColor.value,
+                        seed = stampSeed,
                     )
 
-                    val bandHalfH = r * 0.37f
-                    val bandChordHalfW = kotlin.math.sqrt((innerR * innerR - bandHalfH * bandHalfH).coerceAtLeast(1f))
-                    val stepPx = 3.0.dp.toPx()
-                    val topBandPath = buildLetterpressLinePath(
-                        cx - bandChordHalfW, cy - bandHalfH,
-                        cx + bandChordHalfW, cy - bandHalfH,
-                        stepPx, jitterPx * 0.7f, 0.04f, stampSeed + 21,
-                    )
-                    val bottomBandPath = buildLetterpressLinePath(
-                        cx - bandChordHalfW, cy + bandHalfH,
-                        cx + bandChordHalfW, cy + bandHalfH,
-                        stepPx, jitterPx * 0.7f, 0.04f, stampSeed + 29,
-                    )
+                    val baked = VintageRasterCache.getOrBake(
+                        key = cacheKey,
+                        widthPx = wPx,
+                        heightPx = hPx,
+                        padPx = padPx,
+                        density = this,
+                        layoutDirection = layoutDirection,
+                    ) {
+                        val r = (diameter.toPx() * 0.5f) - 1.dp.toPx()
+                        val cx = diameter.toPx() * 0.5f
+                        val cy = badgeH * 0.5f
+                        val innerR = r - 2.3.dp.toPx()
+                        val jitterPx = 0.24.dp.toPx()
 
-                    // 4 rough wavy cancellation lines flowing smoothly out of the right side of the ring
-                    val waveCount = 4
-                    val waveStartX = cx + r * 0.82f
-                    val waveLen = waveExtend.toPx() + r * 0.14f
-                    val waveAmp = 1.3.dp.toPx()
-                    val waveSpacing = 3.9.dp.toPx()
-                    val wavePaths = List(waveCount) { idx ->
-                        val baseY = cy + (idx - (waveCount - 1) / 2f) * waveSpacing
-                        buildLetterpressWavePath(
-                            startX = waveStartX,
-                            baseY = baseY,
-                            waveLen = waveLen,
-                            waveAmp = waveAmp,
-                            jitterPx = jitterPx * 0.85f,
-                            gapChance = 0.04f,
-                            seed = stampSeed + 41 + idx * 13,
+                        val outerStroke = Stroke(width = 0.90.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val outerRoughStroke = Stroke(width = 0.46.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val innerStroke = Stroke(width = 0.52.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+                        val outerRingPath = buildLetterpressCirclePath(cx, cy, r, jitterPx, 0.04f, stampSeed + 1)
+                        val outerRingRoughPath = buildLetterpressCirclePath(cx + 0.18.dp.toPx(), cy + 0.14.dp.toPx(), r - 0.12.dp.toPx(), jitterPx * 1.2f, 0.18f, stampSeed + 7)
+                        val innerRingPath = buildLetterpressCirclePath(cx, cy, innerR, jitterPx * 0.8f, 0.05f, stampSeed + 13)
+                        val ringGrains = buildCircleEdgeGrains(
+                            cx = cx,
+                            cy = cy,
+                            radius = r,
+                            spreadPx = 0.85.dp.toPx(),
+                            minRadiusPx = 0.22.dp.toPx(),
+                            maxRadiusPx = 0.46.dp.toPx(),
+                            count = 20,
+                            seed = stampSeed + 17,
                         )
-                    }
-                    val waveStroke = Stroke(width = 0.65.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    val lineInk = inkColor.copy(alpha = inkColor.alpha * 0.64f)
-                    val roughLineInk = inkColor.copy(alpha = inkColor.alpha * 0.32f)
-                    val softInk = inkColor.copy(alpha = inkColor.alpha * 0.42f)
-                    val waveInk = inkColor.copy(alpha = inkColor.alpha * 0.30f)
-                    val dotYOffset = bandHalfH + (innerR - bandHalfH) * 0.50f
-                    val dotSideDx = 3.5.dp.toPx()
-                    val centerDotR = 0.90.dp.toPx()
-                    val sideDotR = 0.65.dp.toPx()
-                    val sideDotDy = 0.42.dp.toPx()
-                    val softSideInk = softInk.copy(alpha = softInk.alpha * 0.65f)
-                    val topCenterDot = Offset(cx, cy - dotYOffset)
-                    val topLeftDot = Offset(cx - dotSideDx, cy - dotYOffset + sideDotDy)
-                    val topRightDot = Offset(cx + dotSideDx, cy - dotYOffset + sideDotDy)
-                    val bottomCenterDot = Offset(cx, cy + dotYOffset)
-                    val bottomLeftDot = Offset(cx - dotSideDx, cy + dotYOffset - sideDotDy)
-                    val bottomRightDot = Offset(cx + dotSideDx, cy + dotYOffset - sideDotDy)
 
-                    onDrawBehind {
-                        // Subtle translucent paper halo inside circle so postmark text stays crisp over corner border
+                        val bandHalfH = r * 0.37f
+                        val bandChordHalfW = kotlin.math.sqrt((innerR * innerR - bandHalfH * bandHalfH).coerceAtLeast(1f))
+                        val stepPx = 2.8.dp.toPx()
+                        val topBandPath = buildLetterpressLinePath(
+                            cx - bandChordHalfW, cy - bandHalfH,
+                            cx + bandChordHalfW, cy - bandHalfH,
+                            stepPx, jitterPx * 0.7f, 0.04f, stampSeed + 21,
+                        )
+                        val bottomBandPath = buildLetterpressLinePath(
+                            cx - bandChordHalfW, cy + bandHalfH,
+                            cx + bandChordHalfW, cy + bandHalfH,
+                            stepPx, jitterPx * 0.7f, 0.04f, stampSeed + 29,
+                        )
+
+                        val waveCount = 4
+                        val waveStartX = cx + r * 0.84f
+                        val waveLen = waveExtend.toPx() + r * 0.10f
+                        val waveAmp = 1.1.dp.toPx()
+                        val waveSpacing = 3.5.dp.toPx()
+                        val wavePaths = List(waveCount) { idx ->
+                            val baseY = cy + (idx - (waveCount - 1) / 2f) * waveSpacing
+                            buildLetterpressWavePath(
+                                startX = waveStartX,
+                                baseY = baseY,
+                                waveLen = waveLen,
+                                waveAmp = waveAmp,
+                                jitterPx = jitterPx * 0.85f,
+                                gapChance = 0.04f,
+                                seed = stampSeed + 41 + idx * 13,
+                            )
+                        }
+                        val waveStroke = Stroke(width = 0.60.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val lineInk = inkColor.copy(alpha = inkColor.alpha * 0.52f)
+                        val roughLineInk = inkColor.copy(alpha = inkColor.alpha * 0.22f)
+                        val softInk = inkColor.copy(alpha = inkColor.alpha * 0.32f)
+                        val waveInk = inkColor.copy(alpha = inkColor.alpha * 0.21f)
+                        val dotYOffset = bandHalfH + (innerR - bandHalfH) * 0.50f
+                        val dotSideDx = 3.1.dp.toPx()
+                        val centerDotR = 0.80.dp.toPx()
+                        val sideDotR = 0.56.dp.toPx()
+                        val sideDotDy = 0.38.dp.toPx()
+                        val softSideInk = softInk.copy(alpha = softInk.alpha * 0.65f)
+
                         drawCircle(
                             color = paperColor.copy(alpha = 0.82f),
                             radius = r,
                             center = Offset(cx, cy),
                         )
-                        // Rough wavy cancellation lines
                         wavePaths.forEach { wp ->
                             drawPath(path = wp, color = waveInk, style = waveStroke)
                         }
-                        // Concentric rough hand-stamped postmark rings + clinging ink edge grains
                         drawPath(path = outerRingPath, color = lineInk, style = outerStroke)
                         drawPath(path = outerRingRoughPath, color = roughLineInk, style = outerRoughStroke)
                         ringGrains.forEach { g ->
@@ -1273,28 +1489,33 @@ fun VintageDaysPostmarkBadge(
                             )
                         }
                         drawPath(path = innerRingPath, color = softInk, style = innerStroke)
-
-                        // Rough horizontal top & bottom date-band framing lines
                         drawPath(path = topBandPath, color = softInk, style = innerStroke)
                         drawPath(path = bottomBandPath, color = softInk, style = innerStroke)
 
-                        // Subtle archival ornament dots in top & bottom arcs
-                        drawCircle(color = softInk, radius = centerDotR, center = topCenterDot)
-                        drawCircle(color = softSideInk, radius = sideDotR, center = topLeftDot)
-                        drawCircle(color = softSideInk, radius = sideDotR, center = topRightDot)
-                        drawCircle(color = softInk, radius = centerDotR, center = bottomCenterDot)
-                        drawCircle(color = softSideInk, radius = sideDotR, center = bottomLeftDot)
-                        drawCircle(color = softSideInk, radius = sideDotR, center = bottomRightDot)
+                        drawCircle(color = softInk, radius = centerDotR, center = Offset(cx, cy - dotYOffset))
+                        drawCircle(color = softSideInk, radius = sideDotR, center = Offset(cx - dotSideDx, cy - dotYOffset + sideDotDy))
+                        drawCircle(color = softSideInk, radius = sideDotR, center = Offset(cx + dotSideDx, cy - dotYOffset + sideDotDy))
+                        drawCircle(color = softInk, radius = centerDotR, center = Offset(cx, cy + dotYOffset))
+                        drawCircle(color = softSideInk, radius = sideDotR, center = Offset(cx - dotSideDx, cy + dotYOffset - sideDotDy))
+                        drawCircle(color = softSideInk, radius = sideDotR, center = Offset(cx + dotSideDx, cy + dotYOffset - sideDotDy))
+                    }
+
+                    val drawOffset = Offset(-padPx.toFloat(), -padPx.toFloat())
+                    onDrawBehind {
+                        if (baked != null) {
+                            drawImage(image = baked, topLeft = drawOffset)
+                        }
                     }
                 },
         )
 
         // Centered days/count text inside the circular postmark
-        val textInkColor = inkColor.copy(alpha = inkColor.alpha * 0.90f)
+        val textInkColor = inkColor.copy(alpha = (inkColor.alpha * 0.96f).coerceAtMost(1f))
+        val baseTextSize = if (text.length >= 5) 8.8.sp else 9.8.sp
         Box(
             modifier = Modifier
                 .size(diameter)
-                .padding(horizontal = 4.dp),
+                .padding(horizontal = 5.dp),
             contentAlignment = Alignment.Center,
         ) {
             if (animateCount != null) {
@@ -1306,22 +1527,23 @@ fun VintageDaysPostmarkBadge(
                     },
                     label = "postmarkCountTick",
                 ) { c ->
+                    val countLabel = "${c}次"
                     AutoFitText(
-                        text = "${c}次",
-                        fontSize = 10.sp,
+                        text = countLabel,
+                        fontSize = if (countLabel.length >= 5) 8.8.sp else 9.8.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = textInkColor,
-                        minScale = 0.68f,
+                        minScale = 0.65f,
                         textAlign = TextAlign.Center,
                     )
                 }
             } else {
                 AutoFitText(
                     text = text,
-                    fontSize = 10.sp,
+                    fontSize = baseTextSize,
                     fontWeight = FontWeight.SemiBold,
                     color = textInkColor,
-                    minScale = 0.68f,
+                    minScale = 0.65f,
                     textAlign = TextAlign.Center,
                 )
             }
@@ -1359,116 +1581,136 @@ fun VintageTicketPriceRibbon(
             .drawWithCache {
                 val w = size.width
                 val h = size.height
-                val notchCount = 3
-                val r = (h / (notchCount * 2f + 2.6f)).coerceIn(1.6.dp.toPx(), 2.8.dp.toPx())
-                val pitch = h / (notchCount + 0.6f)
-                val startY = (h - pitch * (notchCount - 1)) * 0.5f
+                val wPx = w.roundToInt()
+                val hPx = h.roundToInt()
+                val padPx = ceil(2.dp.toPx()).toInt()
+                val cacheKey = TicketCacheKey(
+                    wPx = wPx,
+                    hPx = hPx,
+                    ticketArgb = ticketColor.value,
+                    hasPaperBrush = paperBrush != null,
+                )
 
-                val ticketPath = Path().apply {
-                    moveTo(0f, 0f)
-                    lineTo(w, 0f)
-                    // Right edge inward semicircular notches
-                    for (i in 0 until notchCount) {
-                        val cy = startY + i * pitch
-                        lineTo(w, (cy - r).coerceAtLeast(0f))
-                        arcTo(
-                            rect = Rect(w - r, cy - r, w + r, cy + r),
-                            startAngleDegrees = 270f,
-                            sweepAngleDegrees = -180f,
-                            forceMoveTo = false,
+                val baked = VintageRasterCache.getOrBake(
+                    key = cacheKey,
+                    widthPx = wPx,
+                    heightPx = hPx,
+                    padPx = padPx,
+                    density = this,
+                    layoutDirection = layoutDirection,
+                ) {
+                    val notchCount = 3
+                    val r = (h / (notchCount * 2f + 2.6f)).coerceIn(1.6.dp.toPx(), 2.8.dp.toPx())
+                    val pitch = h / (notchCount + 0.6f)
+                    val startY = (h - pitch * (notchCount - 1)) * 0.5f
+
+                    val ticketPath = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(w, 0f)
+                        for (i in 0 until notchCount) {
+                            val cy = startY + i * pitch
+                            lineTo(w, (cy - r).coerceAtLeast(0f))
+                            arcTo(
+                                rect = Rect(w - r, cy - r, w + r, cy + r),
+                                startAngleDegrees = 270f,
+                                sweepAngleDegrees = -180f,
+                                forceMoveTo = false,
+                            )
+                        }
+                        lineTo(w, h)
+                        lineTo(0f, h)
+                        for (i in (notchCount - 1) downTo 0) {
+                            val cy = startY + i * pitch
+                            lineTo(0f, (cy + r).coerceAtMost(h))
+                            arcTo(
+                                rect = Rect(-r, cy - r, r, cy + r),
+                                startAngleDegrees = 90f,
+                                sweepAngleDegrees = -180f,
+                                forceMoveTo = false,
+                            )
+                        }
+                        close()
+                    }
+                    val ticketSeed = (w.toInt() * 23) xor (h.toInt() * 37) xor ticketColor.hashCode()
+                    val shadowColor = Color.Black.copy(alpha = 0.14f)
+                    val outerGrains = buildList {
+                        appendSegmentEdgeGrains(
+                            out = this,
+                            startX = 1.dp.toPx(),
+                            startY = 0f,
+                            endX = (w - 1.dp.toPx()).coerceAtLeast(2f),
+                            endY = 0f,
+                            spacingPx = 5.4.dp.toPx(),
+                            spreadPx = 0.65.dp.toPx(),
+                            minRadiusPx = 0.22.dp.toPx(),
+                            maxRadiusPx = 0.42.dp.toPx(),
+                            densityChance = 0.38f,
+                            seed = ticketSeed + 11,
+                        )
+                        appendSegmentEdgeGrains(
+                            out = this,
+                            startX = 1.dp.toPx(),
+                            startY = h,
+                            endX = (w - 1.dp.toPx()).coerceAtLeast(2f),
+                            endY = h,
+                            spacingPx = 5.4.dp.toPx(),
+                            spreadPx = 0.65.dp.toPx(),
+                            minRadiusPx = 0.22.dp.toPx(),
+                            maxRadiusPx = 0.42.dp.toPx(),
+                            densityChance = 0.38f,
+                            seed = ticketSeed + 23,
+                        )
+                        appendSegmentEdgeGrains(
+                            out = this,
+                            startX = 0f,
+                            startY = 1.dp.toPx(),
+                            endX = 0f,
+                            endY = (h - 1.dp.toPx()).coerceAtLeast(2f),
+                            spacingPx = 5.0.dp.toPx(),
+                            spreadPx = 0.55.dp.toPx(),
+                            minRadiusPx = 0.20.dp.toPx(),
+                            maxRadiusPx = 0.38.dp.toPx(),
+                            densityChance = 0.34f,
+                            seed = ticketSeed + 37,
+                        )
+                        appendSegmentEdgeGrains(
+                            out = this,
+                            startX = w,
+                            startY = 1.dp.toPx(),
+                            endX = w,
+                            endY = (h - 1.dp.toPx()).coerceAtLeast(2f),
+                            spacingPx = 5.0.dp.toPx(),
+                            spreadPx = 0.55.dp.toPx(),
+                            minRadiusPx = 0.20.dp.toPx(),
+                            maxRadiusPx = 0.38.dp.toPx(),
+                            densityChance = 0.34f,
+                            seed = ticketSeed + 51,
                         )
                     }
-                    lineTo(w, h)
-                    lineTo(0f, h)
-                    // Left edge inward semicircular notches
-                    for (i in (notchCount - 1) downTo 0) {
-                        val cy = startY + i * pitch
-                        lineTo(0f, (cy + r).coerceAtMost(h))
-                        arcTo(
-                            rect = Rect(-r, cy - r, r, cy + r),
-                            startAngleDegrees = 90f,
-                            sweepAngleDegrees = -180f,
-                            forceMoveTo = false,
-                        )
-                    }
-                    close()
-                }
-                val ticketSeed = (w.toInt() * 23) xor (h.toInt() * 37) xor ticketColor.hashCode()
-                val shadowColor = Color.Black.copy(alpha = 0.14f)
+                    val ticketSize = Size(w, h)
 
-                // Subtle ink-bleed grains clinging along the outer ticket border
-                val outerGrains = buildList {
-                    appendSegmentEdgeGrains(
-                        out = this,
-                        startX = 1.dp.toPx(),
-                        startY = 0f,
-                        endX = (w - 1.dp.toPx()).coerceAtLeast(2f),
-                        endY = 0f,
-                        spacingPx = 3.6.dp.toPx(),
-                        spreadPx = 0.95.dp.toPx(),
-                        minRadiusPx = 0.28.dp.toPx(),
-                        maxRadiusPx = 0.60.dp.toPx(),
-                        densityChance = 0.72f,
-                        seed = ticketSeed + 11,
-                    )
-                    appendSegmentEdgeGrains(
-                        out = this,
-                        startX = 1.dp.toPx(),
-                        startY = h,
-                        endX = (w - 1.dp.toPx()).coerceAtLeast(2f),
-                        endY = h,
-                        spacingPx = 3.6.dp.toPx(),
-                        spreadPx = 0.95.dp.toPx(),
-                        minRadiusPx = 0.28.dp.toPx(),
-                        maxRadiusPx = 0.60.dp.toPx(),
-                        densityChance = 0.72f,
-                        seed = ticketSeed + 23,
-                    )
-                    appendSegmentEdgeGrains(
-                        out = this,
-                        startX = 0f,
-                        startY = 1.dp.toPx(),
-                        endX = 0f,
-                        endY = (h - 1.dp.toPx()).coerceAtLeast(2f),
-                        spacingPx = 3.8.dp.toPx(),
-                        spreadPx = 0.85.dp.toPx(),
-                        minRadiusPx = 0.26.dp.toPx(),
-                        maxRadiusPx = 0.55.dp.toPx(),
-                        densityChance = 0.65f,
-                        seed = ticketSeed + 37,
-                    )
-                    appendSegmentEdgeGrains(
-                        out = this,
-                        startX = w,
-                        startY = 1.dp.toPx(),
-                        endX = w,
-                        endY = (h - 1.dp.toPx()).coerceAtLeast(2f),
-                        spacingPx = 3.8.dp.toPx(),
-                        spreadPx = 0.85.dp.toPx(),
-                        minRadiusPx = 0.26.dp.toPx(),
-                        maxRadiusPx = 0.55.dp.toPx(),
-                        densityChance = 0.65f,
-                        seed = ticketSeed + 51,
-                    )
-                }
-
-                onDrawBehind {
                     translate(left = 0f, top = 1.dp.toPx()) {
                         drawPath(path = ticketPath, color = shadowColor)
                     }
                     drawPath(path = ticketPath, color = ticketColor)
                     if (paperBrush != null) {
                         clipPath(ticketPath) {
-                            drawRect(brush = paperBrush, alpha = 0.16f)
+                            drawRect(brush = paperBrush, size = ticketSize, alpha = 0.16f)
                         }
                     }
-                    // Fine ink edge grains clinging to the ticket border
                     outerGrains.forEach { g ->
                         drawCircle(
-                            color = ticketColor.copy(alpha = ticketColor.alpha * g.alphaScale * 1.15f),
+                            color = ticketColor.copy(alpha = (ticketColor.alpha * g.alphaScale * 1.15f).coerceIn(0f, 1f)),
                             radius = g.radius,
                             center = g.center,
                         )
+                    }
+                }
+
+                val drawOffset = Offset(-padPx.toFloat(), -padPx.toFloat())
+                onDrawBehind {
+                    if (baked != null) {
+                        drawImage(image = baked, topLeft = drawOffset)
                     }
                 }
             }

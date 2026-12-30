@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -41,6 +43,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -162,9 +165,18 @@ fun WishlistSearchScreen(
     val activeChipBg = if (palette.isVintage) palette.stampAccent else palette.accent
     val activeChipFg = if (palette.isVintage) Color(0xFFFAF6EC) else palette.onAccent
 
+    val hasActiveFilter = selectedCategoryId != null || selectedSubcategory != null || selectedSort != WishlistSortOption.CREATED_DATE_DESC
+    val listState = rememberLazyListState()
+
     fun dismissIme() {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
+    }
+
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) {
+            dismissIme()
+        }
     }
 
     Column(
@@ -172,7 +184,8 @@ fun WishlistSearchScreen(
             .fillMaxSize()
             .vintagePaperBackground()
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .imePadding(),
     ) {
         // Top search bar with back button
         Row(
@@ -180,7 +193,7 @@ fun WishlistSearchScreen(
                 .fillMaxWidth()
                 .padding(horizontal = EverthingDimens.ScreenHorizontalPadding, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val backShadow = if (palette.isDark || palette.isVintage) {
                 Modifier
@@ -194,53 +207,56 @@ fun WishlistSearchScreen(
             }
             Box(
                 modifier = Modifier
-                    .then(backShadow)
-                    .size(38.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
-                    .background(palette.card)
-                    .then(
-                        if (palette.isVintage) {
-                            Modifier.border(0.8.dp, palette.frameBorderOuter, CircleShape)
-                        } else {
-                            Modifier
-                        }
-                    )
                     .clickable {
                         dismissIme()
                         onBack()
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = IosIcons.ChevronLeft,
-                    contentDescription = "返回",
-                    tint = palette.textPrimary,
-                    modifier = Modifier.size(18.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .then(backShadow)
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(palette.card)
+                        .border(
+                            width = if (palette.isVintage) 0.8.dp else 0.5.dp,
+                            color = if (palette.isVintage) palette.frameBorderOuter else palette.hairline,
+                            shape = CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = IosIcons.ChevronLeft,
+                        contentDescription = "返回",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
 
             val inputShape = if (palette.isVintage) RoundedCornerShape(10.dp) else RoundedCornerShape(14.dp)
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(42.dp)
+                    .height(44.dp)
                     .clip(inputShape)
                     .background(palette.card)
-                    .then(
-                        if (palette.isVintage) {
-                            Modifier.border(0.8.dp, palette.frameBorderOuter, inputShape)
-                        } else {
-                            Modifier
-                        }
+                    .border(
+                        width = 0.8.dp,
+                        color = if (palette.isVintage) palette.frameBorderOuter else palette.hairline,
+                        shape = inputShape,
                     )
-                    .padding(horizontal = 12.dp),
+                    .padding(start = 12.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
                     imageVector = IosIcons.Search,
                     contentDescription = null,
-                    tint = palette.textTertiary,
+                    tint = palette.textSecondary,
                     modifier = Modifier.size(18.dp),
                 )
                 Box(
@@ -275,18 +291,25 @@ fun WishlistSearchScreen(
                 if (query.isNotEmpty()) {
                     Box(
                         modifier = Modifier
-                            .size(20.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
-                            .background(palette.secondaryContainer)
                             .clickable { query = "" },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = IosIcons.Close,
-                            contentDescription = "清除搜索",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(12.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(palette.secondaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = IosIcons.Close,
+                                contentDescription = "清除关键词",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -358,6 +381,7 @@ fun WishlistSearchScreen(
                         activeBg = activeChipBg,
                         activeFg = activeChipFg,
                         compact = true,
+                        secondary = true,
                         onClick = {
                             dismissIme()
                             selectedSubcategory = null
@@ -373,6 +397,7 @@ fun WishlistSearchScreen(
                         activeBg = activeChipBg,
                         activeFg = activeChipFg,
                         compact = true,
+                        secondary = true,
                         onClick = {
                             dismissIme()
                             selectedSubcategory = if (selected) null else sub
@@ -382,7 +407,7 @@ fun WishlistSearchScreen(
             }
         }
 
-        // Result count & inline sort toggle
+        // Result count, clear-filter button & inline sort toggle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -391,16 +416,41 @@ fun WishlistSearchScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = if (hasCondition) "找到 ${results.size} 条心愿" else "共 ${results.size} 条心愿",
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.textSecondary,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = if (hasCondition) "找到 ${results.size} 条心愿" else "共 ${results.size} 条心愿",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textSecondary,
+                )
+                if (hasActiveFilter) {
+                    Text(
+                        text = "清空筛选",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.signal,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                dismissIme()
+                                selectedCategoryId = null
+                                selectedSubcategory = null
+                                selectedSort = WishlistSortOption.CREATED_DATE_DESC
+                                sortExpanded = false
+                            }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            val isCustomSort = selectedSort != WishlistSortOption.CREATED_DATE_DESC
+            val sortTint = if (sortExpanded || isCustomSort) palette.textPrimary else palette.textSecondary
             Row(
                 modifier = Modifier
                     .clip(chipShape)
-                    .background(if (sortExpanded || selectedSort != WishlistSortOption.CREATED_DATE_DESC) palette.secondaryContainer else Color.Transparent)
+                    .background(if (sortExpanded || isCustomSort) palette.secondaryContainer else Color.Transparent)
                     .clickable {
                         dismissIme()
                         sortExpanded = !sortExpanded
@@ -412,14 +462,22 @@ fun WishlistSearchScreen(
                 Icon(
                     imageVector = IosIcons.Sort,
                     contentDescription = "排序",
-                    tint = palette.textSecondary,
+                    tint = sortTint,
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
                     text = selectedSort.label,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.textSecondary,
+                    fontWeight = if (isCustomSort) FontWeight.SemiBold else FontWeight.Medium,
+                    color = sortTint,
+                )
+                Icon(
+                    imageVector = IosIcons.ChevronDown,
+                    contentDescription = null,
+                    tint = sortTint,
+                    modifier = Modifier
+                        .size(12.dp)
+                        .graphicsLayer { rotationZ = if (sortExpanded) 180f else 0f },
                 )
             }
         }
@@ -456,6 +514,7 @@ fun WishlistSearchScreen(
 
         // Results list
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),

@@ -16,6 +16,7 @@ import com.dalean.everthing.data.model.MaintenanceRecordEntity
 import com.dalean.everthing.data.model.UsageLogEntity
 import com.dalean.everthing.data.model.WishlistItemEntity
 import com.dalean.everthing.data.model.WishlistStatus
+import com.dalean.everthing.domain.classification.CategoryTaxonomy
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -413,6 +414,9 @@ interface EverthingDao {
     @Query("DELETE FROM categories")
     suspend fun clearCategories()
 
+    @Query("UPDATE items SET replacedItemId = :replacedItemId WHERE id = :itemId")
+    suspend fun updateItemReplacedId(itemId: Long, replacedItemId: Long?)
+
     @Transaction
     suspend fun replaceAllData(
         categories: List<CategoryEntity>,
@@ -432,4 +436,154 @@ interface EverthingDao {
         insertUsageLogs(usageLogs)
         insertWishlistItems(wishlistItems)
     }
+
+    @Transaction
+    suspend fun mergeBackupData(
+        categories: List<CategoryEntity>,
+        items: List<ItemEntity>,
+        maintenanceRecords: List<MaintenanceRecordEntity>,
+        usageLogs: List<UsageLogEntity>,
+        wishlistItems: List<WishlistItemEntity>,
+        imageNameMap: Map<String, String> = emptyMap(),
+    ): BackupMergeCounts {
+        // 1. Merge categories by normalized name; union custom subcategories if present
+        val existingCats = getAllCategories()
+        val existingByName = existingCats.associateBy { it.name.trim().lowercase() }.toMutableMap()
+        var nextSortOrder = (existingCats.maxOfOrNull { it.sortOrder } ?: -1) + 1
+        val catIdMap = mutableMapOf<Long, Long>()
+
+        for (incoming in categories) {
+            val key = incoming.name.trim().lowercase()
+            if (key.isEmpty()) continue
+            val existing = existingByName[key]
+            if (existing != null) {
+                catIdMap[incoming.id] = existing.id
+                if (!incoming.subcategories.isNullOrBlank()) {
+                    val localSubs = CategoryTaxonomy.presetsFor(existing)
+                    val incomingSubs = CategoryTaxonomy.presetsFor(incoming)
+                    val mergedSubs = (localSubs + incomingSubs).distinct()
+                    if (mergedSubs != localSubs) {
+                        val updated = existing.copy(subcategories = mergedSubs.joinToString("\n"))
+                        updateCategory(updated)
+                        existingByName[key] = updated
+                    }
+                }
+            } else {
+                val insertedId = insertCategory(
+                    incoming.copy(id = 0L, name = incoming.name.trim(), sortOrder = nextSortOrder++)
+                )
+                catIdMap[incoming.id] = insertedId
+                existingByName[key] = incoming.copy(id = insertedId, name = incoming.name.trim())
+            }
+        }
+
+        val fallbackCategoryId = existingByName["其他"]?.id
+            ?: existingByName.values.firstOrNull()?.id
+            ?: insertCategory(CategoryEntity(name = "其他", iconKey = "", sortOrder = nextSortOrder++))
+
+        // 2. Merge items with business-fingerprint deduplication and two-phase replacedItemId remap
+        val existingItems = getAllItems()
+        val itemIdByFingerprint = existingItems.associateTo(mutableMapOf()) {
+            Triple(it.name.trim().lowercase(), it.purchaseDate, it.purchasePrice) to it.id
+        }
+        val itemIdMap = mutableMapOf<Long, Long>()
+        val insertedOldItems = mutableListOf<ItemEntity>()
+        val insertedOldItemIds = mutableSetOf<Long>()
+        var importedItems = 0
+        var skippedDuplicates = 0
+
+        for (incoming in items) {
+            val fp = Triple(incoming.name.trim().lowercase(), incoming.purchaseDate, incoming.purchasePrice)
+            val existingId = itemIdByFingerprint[fp]
+            if (existingId != null) {
+                itemIdMap[incoming.id] = existingId
+                skippedDuplicates++
+                continue
+            }
+            val mappedCategoryId = catIdMap[incoming.categoryId] ?: fallbackCategoryId
+            val mappedImage = incoming.imagePath?.let { imageNameMap[it] ?: it }
+            val newId = insertItem(
+                incoming.copy(
+                    id = 0L,
+                    categoryId = mappedCategoryId,
+                    imagePath = mappedImage,
+                    replacedItemId = null,
+                )
+            )
+            itemIdMap[incoming.id] = newId
+            itemIdByFingerprint[fp] = newId
+            insertedOldItems.add(incoming)
+            insertedOldItemIds.add(incoming.id)
+            importedItems++
+        }
+
+        // Second phase: restore lineage links among merged/existing items
+        for (oldItem in insertedOldItems) {
+            val oldReplacedId = oldItem.replacedItemId ?: continue
+            val newSelfId = itemIdMap[oldItem.id] ?: continue
+            val newReplacedId = itemIdMap[oldReplacedId] ?: continue
+            if (newReplacedId != newSelfId) {
+                updateItemReplacedId(newSelfId, newReplacedId)
+            }
+        }
+
+        // 3. Merge maintenance records and usage logs only for newly inserted items
+        val remappedMaintenance = maintenanceRecords.mapNotNull { rec ->
+            if (rec.itemId !in insertedOldItemIds) return@mapNotNull null
+            val newItemId = itemIdMap[rec.itemId] ?: return@mapNotNull null
+            rec.copy(id = 0L, itemId = newItemId)
+        }
+        if (remappedMaintenance.isNotEmpty()) {
+            insertMaintenanceRecords(remappedMaintenance)
+        }
+
+        val remappedUsageLogs = usageLogs.mapNotNull { log ->
+            if (log.itemId !in insertedOldItemIds) return@mapNotNull null
+            val newItemId = itemIdMap[log.itemId] ?: return@mapNotNull null
+            log.copy(id = 0L, itemId = newItemId)
+        }
+        if (remappedUsageLogs.isNotEmpty()) {
+            insertUsageLogs(remappedUsageLogs)
+        }
+
+        // 4. Merge wishlist items with business-fingerprint deduplication and convertedItemId remap
+        val existingWishlists = getAllWishlistItems()
+        val wishlistFingerprints = existingWishlists.mapTo(mutableSetOf()) {
+            Triple(it.name.trim().lowercase(), it.estimatedPrice, it.createdDate)
+        }
+        var importedWishlist = 0
+
+        for (incoming in wishlistItems) {
+            val fp = Triple(incoming.name.trim().lowercase(), incoming.estimatedPrice, incoming.createdDate)
+            if (fp in wishlistFingerprints) {
+                skippedDuplicates++
+                continue
+            }
+            val mappedCategoryId = catIdMap[incoming.categoryId] ?: fallbackCategoryId
+            val mappedImage = incoming.imagePath?.let { imageNameMap[it] ?: it }
+            val mappedConvertedId = incoming.convertedItemId?.let { itemIdMap[it] }
+            insertWishlistItem(
+                incoming.copy(
+                    id = 0L,
+                    categoryId = mappedCategoryId,
+                    imagePath = mappedImage,
+                    convertedItemId = mappedConvertedId,
+                )
+            )
+            wishlistFingerprints.add(fp)
+            importedWishlist++
+        }
+
+        return BackupMergeCounts(
+            importedItems = importedItems,
+            importedWishlist = importedWishlist,
+            skippedDuplicates = skippedDuplicates,
+        )
+    }
 }
+
+data class BackupMergeCounts(
+    val importedItems: Int,
+    val importedWishlist: Int,
+    val skippedDuplicates: Int,
+)

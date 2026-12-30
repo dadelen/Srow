@@ -1,6 +1,7 @@
 package com.dalean.everthing.data.preferences
 
 import android.content.Context
+import androidx.compose.runtime.Immutable
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.map
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "everthing_settings")
 
+@Immutable
 data class UserSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val appSkin: AppSkin = AppSkin.DEFAULT,

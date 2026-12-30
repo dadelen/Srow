@@ -29,8 +29,8 @@ enum class AppSkin(val label: String) {
 }
 
 enum class ItemSortOption(val label: String) {
-    UNIT_COST_DESC("单位成本从高到低"),
-    UNIT_COST_ASC("单位成本从低到高"),
+    UNIT_COST_DESC("按天/按次从高到低"),
+    UNIT_COST_ASC("按天/按次从低到高"),
     PURCHASE_DATE_DESC("最新购入"),
     MAINTENANCE_DESC("后续支出最高"),
     SERVICE_DAYS_DESC("服役天数最长"),

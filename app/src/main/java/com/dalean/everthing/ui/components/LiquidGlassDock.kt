@@ -8,7 +8,6 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -16,16 +15,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -90,9 +93,11 @@ fun LiquidGlassBottomBar(
     val view = LocalView.current
     val scope = rememberCoroutineScope()
 
-    val glassBorder = Brush.verticalGradient(
-        colors = listOf(palette.glassBorderTop, palette.glassBorderBottom)
-    )
+    val glassBorder = remember(palette.glassBorderTop, palette.glassBorderBottom) {
+        Brush.verticalGradient(
+            colors = listOf(palette.glassBorderTop, palette.glassBorderBottom)
+        )
+    }
     val tabs = MainTab.entries
     val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
 
@@ -109,12 +114,15 @@ fun LiquidGlassBottomBar(
         }
     }
 
+    val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val gestureBottom = WindowInsets.systemGestures.asPaddingValues().calculateBottomPadding()
+    val dockBottomClearance = maxOf(navBarBottom + 14.dp, gestureBottom + 6.dp)
+
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
             .padding(horizontal = EverthingDimens.ScreenHorizontalPadding)
-            .padding(bottom = 12.dp),
+            .padding(bottom = dockBottomClearance),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -163,9 +171,12 @@ fun LiquidGlassBottomBar(
         BoxWithConstraints(
             modifier = dockModifier
                 .padding(horizontal = 5.dp, vertical = 5.dp)
+                .systemGestureExclusion()
                 .pointerInput(tabs) {
                     var lastHapticIdx = selectedIndex
-                    detectHorizontalDragGestures(
+                    val cancelAboveY = -28.dp.toPx()
+                    detectStrictHorizontalScrub(
+                        cancelAboveYPx = cancelAboveY,
                         onDragStart = { offset ->
                             isDragging = true
                             val slotPx = size.width.toFloat() / tabs.size
@@ -178,10 +189,10 @@ fun LiquidGlassBottomBar(
                                 onSelectTab(tabs[idx])
                             }
                         },
-                        onHorizontalDrag = { change, _ ->
+                        onHorizontalDrag = { pos ->
                             val slotPx = size.width.toFloat() / tabs.size
                             // Allow subtle rubber-band overscroll at edges (-0.12 .. lastIndex + 0.12)
-                            val rawPos = (change.position.x / slotPx) - 0.5f
+                            val rawPos = (pos.x / slotPx) - 0.5f
                             val clampedPos = when {
                                 rawPos < 0f -> rawPos * 0.25f
                                 rawPos > tabs.lastIndex -> tabs.lastIndex + (rawPos - tabs.lastIndex) * 0.25f
@@ -228,20 +239,24 @@ fun LiquidGlassBottomBar(
                 label = "dropletLift",
             )
 
-            val dropletGloss = Brush.verticalGradient(
-                colors = if (palette.isDark) {
-                    listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))
-                } else {
-                    listOf(Color.White.copy(alpha = 0.85f), Color.White.copy(alpha = 0.35f))
-                }
-            )
-            val dropletBorder = Brush.verticalGradient(
-                colors = if (palette.isDark) {
-                    listOf(Color.White.copy(alpha = 0.42f), Color.White.copy(alpha = 0.10f))
-                } else {
-                    listOf(Color.White.copy(alpha = 0.95f), Color.Black.copy(alpha = 0.06f))
-                }
-            )
+            val dropletGloss = remember(palette.isDark) {
+                Brush.verticalGradient(
+                    colors = if (palette.isDark) {
+                        listOf(Color.White.copy(alpha = 0.24f), Color.White.copy(alpha = 0.08f))
+                    } else {
+                        listOf(Color.White.copy(alpha = 0.52f), Color.White.copy(alpha = 0.16f))
+                    }
+                )
+            }
+            val dropletBorder = remember(palette.isDark) {
+                Brush.verticalGradient(
+                    colors = if (palette.isDark) {
+                        listOf(Color.White.copy(alpha = 0.42f), Color.White.copy(alpha = 0.10f))
+                    } else {
+                        listOf(Color.White.copy(alpha = 0.90f), Color.Black.copy(alpha = 0.10f))
+                    }
+                )
+            }
 
             // Continuous sliding capsule (subtle warm tint in vintage skin, liquid droplet in default skin)
             Box(
@@ -273,159 +288,197 @@ fun LiquidGlassBottomBar(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 tabs.forEach { tab ->
-                    val selected = tab == selectedTab
-                    val activeColor = palette.textPrimary
-                    val contentColor by animateColorAsState(
-                        targetValue = if (selected) activeColor else palette.textSecondary,
-                        animationSpec = EverthingMotion.effectsTween(160),
-                        label = "dockTabColor",
-                    )
-                    val iconScaleState = animateFloatAsState(
-                        targetValue = if (selected) 1.07f else 1f,
-                        animationSpec = EverthingMotion.snappySpring(),
-                        label = "dockIconScale",
-                    )
-
-                    Box(
+                    LiquidGlassDockTab(
+                        tab = tab,
+                        selected = tab == selectedTab,
+                        activeColor = palette.textPrimary,
+                        inactiveColor = palette.textSecondary,
+                        onClick = {
+                            if (tab != selectedTab) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectTab(tab)
+                            }
+                        },
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight()
-                            .clip(CircleShape)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                            ) {
-                                if (!selected) {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onSelectTab(tab)
-                                }
-                            },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(
-                                imageVector = if (selected) tab.selectedIcon else tab.icon,
-                                contentDescription = tab.label,
-                                tint = contentColor,
-                                modifier = Modifier
-                                    .size(21.dp)
-                                    .graphicsLayer {
-                                        val s = iconScaleState.value
-                                        scaleX = s
-                                        scaleY = s
-                                    },
-                            )
-                            Text(
-                                text = tab.label,
-                                color = contentColor,
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                lineHeight = 13.sp,
-                            )
-                        }
-                    }
+                            .fillMaxHeight(),
+                    )
                 }
             }
         }
 
-        // Right Parallel Standalone Circular Liquid Glass "+" Button with spring press feedback
-        val fabInteraction = remember { MutableInteractionSource() }
-        val fabPressed by fabInteraction.collectIsPressedAsState()
-        val fabScaleState = animateFloatAsState(
-            targetValue = if (fabPressed) 0.91f else 1f,
-            animationSpec = EverthingMotion.snappySpring(),
-            label = "fabScale",
+        // Right Parallel Standalone Circular Liquid Glass "+" Button (isolated recomposition scope)
+        LiquidGlassAddFab(
+            backdrop = backdrop,
+            backdropActive = backdropActive,
+            onClick = {
+                Haptics.click(view)
+                onAddClick()
+            },
         )
+    }
+}
 
-        val baseFabModifier = Modifier
-            .size(EverthingDimens.DockHeight)
-            .graphicsLayer {
-                val s = fabScaleState.value
-                scaleX = s
-                scaleY = s
-            }
-            .shadow(
-                elevation = if (isVintage) (if (palette.isDark) 6.dp else 4.dp) else if (palette.isDark) 12.dp else 10.dp,
-                shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = if (isVintage) 0.06f else 0.08f),
-                spotColor = Color.Black.copy(alpha = if (isVintage) 0.10f else 0.12f),
+@Composable
+private fun LiquidGlassDockTab(
+    tab: MainTab,
+    selected: Boolean,
+    activeColor: Color,
+    inactiveColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val contentColor by animateColorAsState(
+        targetValue = if (selected) activeColor else inactiveColor,
+        animationSpec = EverthingMotion.effectsTween(160),
+        label = "dockTabColor",
+    )
+    val iconScaleState = animateFloatAsState(
+        targetValue = if (selected) 1.07f else 1f,
+        animationSpec = EverthingMotion.snappySpring(),
+        label = "dockIconScale",
+    )
+
+    Box(
+        modifier = modifier
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = if (selected) tab.selectedIcon else tab.icon,
+                contentDescription = tab.label,
+                tint = contentColor,
+                modifier = Modifier
+                    .size(21.dp)
+                    .graphicsLayer {
+                        val s = iconScaleState.value
+                        scaleX = s
+                        scaleY = s
+                    },
             )
-        val blackGlassSurface = if (palette.isDark) Color(0xD91A1A1D) else Color(0xDB0E0E10)
-        val blackGlassGloss = Brush.verticalGradient(
+            Text(
+                text = tab.label,
+                color = contentColor,
+                fontSize = 11.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                lineHeight = 13.sp,
+            )
+        }
+    }
+}
+
+@Composable
+private fun LiquidGlassAddFab(
+    backdrop: Backdrop,
+    backdropActive: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = LocalEverthingPalette.current
+    val isVintage = palette.isVintage
+    val fabInteraction = remember { MutableInteractionSource() }
+    val fabPressed by fabInteraction.collectIsPressedAsState()
+    val fabScaleState = animateFloatAsState(
+        targetValue = if (fabPressed) 0.91f else 1f,
+        animationSpec = EverthingMotion.snappySpring(),
+        label = "fabScale",
+    )
+
+    val baseFabModifier = Modifier
+        .size(EverthingDimens.DockHeight)
+        .graphicsLayer {
+            val s = fabScaleState.value
+            scaleX = s
+            scaleY = s
+        }
+        .shadow(
+            elevation = if (isVintage) (if (palette.isDark) 6.dp else 4.dp) else if (palette.isDark) 12.dp else 10.dp,
+            shape = CircleShape,
+            ambientColor = Color.Black.copy(alpha = if (isVintage) 0.06f else 0.08f),
+            spotColor = Color.Black.copy(alpha = if (isVintage) 0.10f else 0.12f),
+        )
+    val blackGlassSurface = if (palette.isDark) Color(0xD91A1A1D) else Color(0xDB0E0E10)
+    val blackGlassGloss = remember {
+        Brush.verticalGradient(
             colors = listOf(
                 Color.White.copy(alpha = 0.18f),
                 Color.White.copy(alpha = 0.03f),
                 Color.Transparent,
             )
         )
-        val blackGlassBorder = Brush.verticalGradient(
+    }
+    val blackGlassBorder = remember {
+        Brush.verticalGradient(
             colors = listOf(
                 Color.White.copy(alpha = 0.42f),
                 Color.White.copy(alpha = 0.08f),
             )
         )
-        val fabModifier = when {
-            isVintage -> {
-                val terracottaFill = if (palette.isDark) Color(0xFF9A605A) else Color(0xFF8C534E)
-                val ringInk = Color(0xFFFCFBF7).copy(alpha = 0.42f)
-                baseFabModifier
-                    .clip(CircleShape)
-                    .background(terracottaFill)
-                    .drawBehind {
-                        val r = size.minDimension / 2f
-                        drawCircle(
-                            color = ringInk,
-                            radius = r - 4.2.dp.toPx(),
-                            style = Stroke(width = 0.9.dp.toPx()),
-                        )
-                    }
-            }
-            backdropActive -> {
-                baseFabModifier
-                    .drawBackdrop(
-                        backdrop = backdrop,
-                        shape = { CircleShape },
-                        effects = {
-                            vibrancy()
-                            blur(16.dp.toPx())
-                            lens(10.dp.toPx(), 24.dp.toPx())
-                        },
-                        onDrawSurface = {
-                            drawRect(blackGlassSurface)
-                        },
+    }
+    val fabModifier = when {
+        isVintage -> {
+            val terracottaFill = palette.stampAccent
+            val ringInk = Color(0xFFFCFBF7).copy(alpha = 0.42f)
+            baseFabModifier
+                .clip(CircleShape)
+                .background(terracottaFill)
+                .drawBehind {
+                    val r = size.minDimension / 2f
+                    drawCircle(
+                        color = ringInk,
+                        radius = r - 4.2.dp.toPx(),
+                        style = Stroke(width = 0.9.dp.toPx()),
                     )
-                    .clip(CircleShape)
-                    .background(blackGlassGloss)
-                    .border(width = 0.75.dp, brush = blackGlassBorder, shape = CircleShape)
-            }
-            else -> {
-                baseFabModifier
-                    .clip(CircleShape)
-                    .background(Color(0xFF141416))
-                    .background(blackGlassGloss)
-                    .border(width = 0.75.dp, brush = blackGlassBorder, shape = CircleShape)
-            }
-        }.clickable(
-            interactionSource = fabInteraction,
-            indication = null,
-        ) {
-            Haptics.click(view)
-            onAddClick()
+                }
         }
+        backdropActive -> {
+            baseFabModifier
+                .drawBackdrop(
+                    backdrop = backdrop,
+                    shape = { CircleShape },
+                    effects = {
+                        vibrancy()
+                        blur(16.dp.toPx())
+                        lens(10.dp.toPx(), 24.dp.toPx())
+                    },
+                    onDrawSurface = {
+                        drawRect(blackGlassSurface)
+                    },
+                )
+                .clip(CircleShape)
+                .background(blackGlassGloss)
+                .border(width = 0.75.dp, brush = blackGlassBorder, shape = CircleShape)
+        }
+        else -> {
+            baseFabModifier
+                .clip(CircleShape)
+                .background(Color(0xFF141416))
+                .background(blackGlassGloss)
+                .border(width = 0.75.dp, brush = blackGlassBorder, shape = CircleShape)
+        }
+    }.clickable(
+        interactionSource = fabInteraction,
+        indication = null,
+        onClick = onClick,
+    )
 
-        Box(
-            modifier = fabModifier,
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = IosIcons.Add,
-                contentDescription = "添加",
-                tint = if (isVintage) Color(0xFFFCFBF7) else Color.White,
-                modifier = Modifier.size(26.dp),
-            )
-        }
+    Box(
+        modifier = fabModifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = IosIcons.Add,
+            contentDescription = "添加",
+            tint = if (isVintage) Color(0xFFFCFBF7) else Color.White,
+            modifier = Modifier.size(26.dp),
+        )
     }
 }

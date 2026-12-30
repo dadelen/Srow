@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -47,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +59,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -91,11 +96,13 @@ import com.dalean.everthing.ui.components.CategorySubcategoryPickerSheet
 import com.dalean.everthing.ui.components.EpochDayPickerDialog
 import com.dalean.everthing.ui.components.GroupedIconPickerSheet
 import com.dalean.everthing.ui.components.IosCard
+import com.dalean.everthing.ui.components.IosCardRole
 import com.dalean.everthing.ui.components.IosConfirmSheet
 import com.dalean.everthing.ui.components.IosFormInputRow
 import com.dalean.everthing.ui.components.IosGroupedDivider
 import com.dalean.everthing.ui.components.IosIcons
 import com.dalean.everthing.ui.components.IosModalSheet
+import com.dalean.everthing.ui.components.IosSectionHeader
 import com.dalean.everthing.ui.components.IosSlidingSegmentedControl
 import com.dalean.everthing.ui.components.IosValueRow
 import com.dalean.everthing.ui.components.ItemIconCatalog
@@ -464,6 +471,10 @@ fun AddEditScreen(
         }
     }
 
+    val listState = rememberLazyListState()
+    val nameFocusRequester = remember { FocusRequester() }
+    val priceFocusRequester = remember { FocusRequester() }
+
     fun submit() {
         if (isSubmitting) return
         val trimmedName = name.trim()
@@ -474,6 +485,11 @@ fun AddEditScreen(
             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
             val amp = with(density) { 5.dp.toPx() }
             scope.launch {
+                listState.animateScrollToItem(index = 1)
+                runCatching {
+                    if (nameError) nameFocusRequester.requestFocus()
+                    else priceFocusRequester.requestFocus()
+                }
                 errorShakeX.snapTo(0f)
                 errorShakeX.animateTo(
                     targetValue = 0f,
@@ -567,142 +583,157 @@ fun AddEditScreen(
         }
     }
 
-    LazyColumn(
+    val showTopDivider by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8 }
+    }
+    val canSubmit = name.trim().isNotEmpty() && CostCalculator.parseYuanToCents(priceText) != null
+
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .vintagePaperBackground()
             .statusBarsPadding()
             .navigationBarsPadding()
             .then(if (!isExiting) Modifier.imePadding() else Modifier),
-        contentPadding = PaddingValues(
-            start = EverthingDimens.ScreenHorizontalPadding,
-            end = EverthingDimens.ScreenHorizontalPadding,
-            bottom = 36.dp,
-        ),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
-        // iOS Top Bar: 取消 | 资产/心愿滑块(或标题) | 保存
-        item {
-            Row(
+        // Pinned Top Bar: 取消 | 资产/心愿滑块(或标题) | 保存
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = EverthingDimens.ScreenHorizontalPadding, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val pillRadius = if (palette.isVintage) RoundedCornerShape(10.dp) else CircleShape
+            val cancelInteraction = remember { MutableInteractionSource() }
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                    .heightIn(min = 44.dp)
+                    .iosPressScale(cancelInteraction, pressedScale = 0.94f)
+                    .clip(pillRadius)
+                    .clickable(
+                        interactionSource = cancelInteraction,
+                        indication = androidx.compose.foundation.LocalIndication.current,
+                        onClick = ::requestClose,
+                    )
+                    .padding(vertical = 4.dp),
+                contentAlignment = Alignment.Center,
             ) {
-                val btnShadow = if (palette.isDark) {
-                    Modifier
-                } else {
-                    Modifier.shadow(
-                        elevation = 2.dp,
-                        shape = CircleShape,
-                        ambientColor = Color.Black.copy(alpha = 0.04f),
-                        spotColor = Color.Black.copy(alpha = 0.06f),
-                    )
-                }
-                val cancelInteraction = remember { MutableInteractionSource() }
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
-                        .iosPressScale(cancelInteraction, pressedScale = 0.92f)
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = cancelInteraction,
-                            indication = androidx.compose.foundation.LocalIndication.current,
-                            onClick = ::requestClose,
-                        ),
+                        .heightIn(min = 36.dp)
+                        .clip(pillRadius)
+                        .background(palette.card)
+                        .border(
+                            width = if (palette.isVintage) 0.8.dp else 0.5.dp,
+                            color = if (palette.isVintage) palette.frameBorderOuter else palette.hairline,
+                            shape = pillRadius,
+                        )
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .then(btnShadow)
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(palette.card)
-                            .then(
-                                if (palette.isVintage) {
-                                    Modifier.border(0.8.dp, palette.frameBorderOuter, CircleShape)
-                                } else {
-                                    Modifier
-                                }
-                            ),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = IosIcons.Close,
-                            contentDescription = "取消",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
-                }
-                if (allowSwitchKind) {
-                    val kinds = EntryKind.entries
-                    IosSlidingSegmentedControl(
-                        items = kinds.map { it.label },
-                        selectedIndex = kinds.indexOf(kind).coerceAtLeast(0),
-                        onSelect = { idx -> kind = kinds[idx] },
-                        modifier = Modifier.width(148.dp),
-                        height = 36.dp,
-                    )
-                } else {
                     Text(
-                        text = when {
-                            editingAsset != null -> "编辑物品"
-                            editingWishlist != null -> "编辑心愿"
-                            predecessorItem != null -> "换代升级"
-                            kind == EntryKind.ASSET -> "新增资产"
-                            else -> "新增心愿"
-                        },
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textPrimary,
+                        text = "取消",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textSecondary,
                     )
                 }
-                val saveInteraction = remember { MutableInteractionSource() }
+            }
+            if (allowSwitchKind) {
+                val kinds = EntryKind.entries
+                IosSlidingSegmentedControl(
+                    items = kinds.map { it.label },
+                    selectedIndex = kinds.indexOf(kind).coerceAtLeast(0),
+                    onSelect = { idx -> kind = kinds[idx] },
+                    modifier = Modifier.width(136.dp),
+                    height = 36.dp,
+                )
+            } else {
+                Text(
+                    text = when {
+                        editingAsset != null -> "编辑物品"
+                        editingWishlist != null -> "编辑心愿"
+                        predecessorItem != null -> "换代升级"
+                        kind == EntryKind.ASSET -> "新增物品"
+                        else -> "新增心愿"
+                    },
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary,
+                )
+            }
+            val saveInteraction = remember { MutableInteractionSource() }
+            val baseSaveBg = if (palette.isVintage) palette.stampAccent else palette.accent
+            val baseSaveFg = if (palette.isVintage) Color(0xFFFCFBF7) else palette.onAccent
+            val saveBg = if (canSubmit) baseSaveBg else baseSaveBg.copy(alpha = 0.42f)
+            val saveFg = if (canSubmit) baseSaveFg else baseSaveFg.copy(alpha = 0.85f)
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 44.dp)
+                    .iosPressScale(saveInteraction, pressedScale = 0.94f)
+                    .clip(pillRadius)
+                    .clickable(
+                        interactionSource = saveInteraction,
+                        indication = androidx.compose.foundation.LocalIndication.current,
+                        onClick = ::submit,
+                    )
+                    .padding(vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
-                        .iosPressScale(saveInteraction, pressedScale = 0.92f)
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = saveInteraction,
-                            indication = androidx.compose.foundation.LocalIndication.current,
-                            onClick = ::submit,
-                        ),
+                        .heightIn(min = 36.dp)
+                        .clip(pillRadius)
+                        .background(saveBg)
+                        .padding(horizontal = 16.dp, vertical = 7.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(palette.accent),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            imageVector = IosIcons.Check,
-                            contentDescription = "保存",
-                            tint = palette.onAccent,
-                            modifier = Modifier.size(19.dp),
-                        )
-                    }
+                    Text(
+                        text = "保存",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = saveFg,
+                    )
                 }
             }
         }
+        if (showTopDivider) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(0.5.dp)
+                    .background(palette.hairline),
+            )
+        }
 
-        // Top Centered Icon Showcase (clean, intuitive "更换图标" ActionSheet entry)
-        item {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            contentPadding = PaddingValues(
+                start = EverthingDimens.ScreenHorizontalPadding,
+                end = EverthingDimens.ScreenHorizontalPadding,
+                top = 8.dp,
+                bottom = 40.dp,
+            ),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+
+        // Top Centered Icon Showcase (lightweight stamp frame in Vintage; clear photo/OCR actions)
+        item(key = "showcase") {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(top = 4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 if (palette.isVintage) {
                     VintageStampShowcaseFrame(
-                        size = 132.dp,
-                        ornate = true,
+                        size = 128.dp,
+                        ornate = false,
                         accentColor = palette.frameBorderOuter,
                         modifier = Modifier.clickable { showIconPicker = true },
                     ) {
@@ -728,23 +759,25 @@ fun AddEditScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    val pillShape = if (palette.isVintage) RoundedCornerShape(6.dp) else CircleShape
-                    val pillBorder = if (palette.isVintage) {
-                        Modifier.border(0.8.dp, palette.frameBorderOuter, pillShape)
-                    } else {
-                        Modifier
-                    }
+                    val pillShape = if (palette.isVintage) RoundedCornerShape(8.dp) else CircleShape
+                    val pillBorder = Modifier.border(
+                        width = if (palette.isVintage) 0.8.dp else 0.5.dp,
+                        color = if (palette.isVintage) palette.frameBorderOuter else palette.hairline,
+                        shape = pillShape,
+                    )
                     Box(
                         modifier = Modifier
+                            .heightIn(min = 36.dp)
                             .clip(pillShape)
                             .background(palette.card)
                             .then(pillBorder)
                             .clickable { showIconPicker = true }
-                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "更换图标",
-                            fontSize = 12.sp,
+                            text = "更换图片",
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = palette.textSecondary,
                         )
@@ -752,6 +785,7 @@ fun AddEditScreen(
                     if (!isEditing) {
                         Row(
                             modifier = Modifier
+                                .heightIn(min = 36.dp)
                                 .clip(pillShape)
                                 .background(palette.card)
                                 .then(pillBorder)
@@ -760,7 +794,7 @@ fun AddEditScreen(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                     )
                                 }
-                                .padding(horizontal = 13.dp, vertical = 6.dp),
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
@@ -772,7 +806,7 @@ fun AddEditScreen(
                             )
                             Text(
                                 text = if (isOcrProcessing) "识别中…" else "识别截图",
-                                fontSize = 12.sp,
+                                fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = if (isOcrProcessing) palette.textTertiary else palette.textPrimary,
                                 modifier = Modifier.graphicsLayer { alpha = ocrPulseAlpha.value },
@@ -783,159 +817,271 @@ fun AddEditScreen(
             }
         }
 
-        // Primary Input Card: labeled 名称 & 价格 rows
-        item {
-            IosCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .graphicsLayer { translationX = errorShakeX.value },
-                cornerRadius = 20.dp,
-                contentPadding = PaddingValues(0.dp),
-            ) {
-                Row(
+        // Section 1: 基本信息 (名称、价格、分类)
+        item(key = "section_basic") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                IosSectionHeader(title = "基本信息")
+                IosCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        .graphicsLayer { translationX = errorShakeX.value },
+                    cornerRadius = 20.dp,
+                    contentPadding = PaddingValues(0.dp),
+                    role = IosCardRole.GROUPED,
                 ) {
-                    Text(
-                        text = "名称",
-                        fontSize = 15.sp,
-                        color = if (nameError) palette.red else palette.textPrimary,
-                        modifier = Modifier.widthIn(min = 44.dp),
-                    )
-                    Box(
-                        modifier = Modifier.weight(1f),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (name.isEmpty()) {
-                            Text(
-                                text = if (kind == EntryKind.ASSET) "物品名称" else "心愿名称",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = if (nameError) palette.red.copy(alpha = 0.75f) else palette.textTertiary,
-                            )
-                        }
-                        BasicTextField(
-                            value = name,
-                            onValueChange = {
-                                name = it.take(40)
-                                nameError = false
-                                nameManualEdited = true
-                                pendingNameCandidates = emptyList()
-                            },
-                            singleLine = true,
-                            textStyle = LocalTextStyle.current.copy(
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.textPrimary,
-                            ),
-                            cursorBrush = SolidColor(palette.accent),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = pendingNameCandidates.isNotEmpty() && name.isBlank(),
-                    enter = EverthingMotion.expandVertical(),
-                    exit = EverthingMotion.shrinkVertical(),
-                ) {
-                    Column {
-                        IosGroupedDivider()
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                .heightIn(min = 50.dp)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            WrapFlowRow(
-                                horizontalSpacing = 8.dp,
-                                verticalSpacing = 6.dp,
+                            Text(
+                                text = "名称",
+                                fontSize = 15.sp,
+                                color = if (nameError) palette.red else palette.textPrimary,
+                                modifier = Modifier.widthIn(min = 44.dp),
+                            )
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart,
                             ) {
-                                pendingNameCandidates.forEach { cand ->
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(palette.secondaryContainer)
-                                            .clickable {
-                                                name = cand.take(40)
-                                                nameError = false
-                                                pendingNameCandidates = emptyList()
-                                            }
-                                            .padding(horizontal = 11.dp, vertical = 5.dp),
-                                    ) {
-                                        Text(
-                                            text = cand,
-                                            fontSize = 12.sp,
-                                            color = palette.textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
+                                if (name.isEmpty()) {
+                                    Text(
+                                        text = if (kind == EntryKind.ASSET) "物品名称" else "心愿名称",
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (nameError) palette.red.copy(alpha = 0.75f) else palette.textTertiary,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = name,
+                                    onValueChange = {
+                                        name = it.take(40)
+                                        nameError = false
+                                        nameManualEdited = true
+                                        pendingNameCandidates = emptyList()
+                                    },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                                    keyboardActions = KeyboardActions(
+                                        onNext = { priceFocusRequester.requestFocus() },
+                                    ),
+                                    textStyle = LocalTextStyle.current.copy(
+                                        fontSize = 16.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = palette.textPrimary,
+                                    ),
+                                    cursorBrush = SolidColor(palette.accent),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .focusRequester(nameFocusRequester),
+                                )
+                            }
+                        }
+                        if (nameError) {
+                            Text(
+                                text = if (kind == EntryKind.ASSET) "请输入物品名称" else "请输入心愿名称",
+                                fontSize = 12.sp,
+                                color = palette.red,
+                                modifier = Modifier.padding(start = 72.dp, end = 16.dp, bottom = 10.dp),
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = pendingNameCandidates.isNotEmpty() && name.isBlank(),
+                        enter = EverthingMotion.expandVertical(),
+                        exit = EverthingMotion.shrinkVertical(),
+                    ) {
+                        Column {
+                            IosGroupedDivider()
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                WrapFlowRow(
+                                    horizontalSpacing = 8.dp,
+                                    verticalSpacing = 6.dp,
+                                ) {
+                                    pendingNameCandidates.forEach { cand ->
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(CircleShape)
+                                                .background(palette.secondaryContainer)
+                                                .clickable {
+                                                    name = cand.take(40)
+                                                    nameError = false
+                                                    pendingNameCandidates = emptyList()
+                                                }
+                                                .padding(horizontal = 11.dp, vertical = 5.dp),
+                                        ) {
+                                            Text(
+                                                text = cand,
+                                                fontSize = 12.sp,
+                                                color = palette.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
 
-                IosGroupedDivider()
+                    IosGroupedDivider()
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = "价格",
-                        fontSize = 15.sp,
-                        color = if (priceError) palette.red else palette.textPrimary,
-                        modifier = Modifier.widthIn(min = 44.dp),
-                    )
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "¥",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (priceError) palette.red else palette.textSecondary,
-                            modifier = Modifier.padding(end = 5.dp),
-                        )
-                        Box(
-                            modifier = Modifier.weight(1f),
-                            contentAlignment = Alignment.CenterStart,
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 52.dp)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            if (priceText.isEmpty()) {
+                            Text(
+                                text = "价格",
+                                fontSize = 15.sp,
+                                color = if (priceError) palette.red else palette.textPrimary,
+                                modifier = Modifier.widthIn(min = 44.dp),
+                            )
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
                                 Text(
-                                    text = if (kind == EntryKind.ASSET) "0.00" else "预估价格",
-                                    fontSize = 20.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (priceError) palette.red.copy(alpha = 0.65f) else palette.textTertiary,
+                                    text = "¥",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (priceError) palette.red else palette.textSecondary,
+                                    modifier = Modifier.padding(end = 5.dp),
+                                )
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart,
+                                ) {
+                                    if (priceText.isEmpty()) {
+                                        Text(
+                                            text = if (kind == EntryKind.ASSET) "0.00" else "预估价格",
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (priceError) palette.red.copy(alpha = 0.65f) else palette.textTertiary,
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = priceText,
+                                        onValueChange = {
+                                            priceText = CostCalculator.sanitizePriceInput(it)
+                                            priceError = false
+                                            priceManualEdited = true
+                                        },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(
+                                            keyboardType = KeyboardType.Decimal,
+                                            imeAction = ImeAction.Done,
+                                        ),
+                                        keyboardActions = KeyboardActions(
+                                            onDone = {
+                                                focusManager.clearFocus()
+                                                keyboardController?.hide()
+                                            },
+                                        ),
+                                        textStyle = LocalTextStyle.current.copy(
+                                            fontSize = 22.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = palette.textPrimary,
+                                            fontFeatureSettings = "tnum",
+                                        ),
+                                        cursorBrush = SolidColor(palette.accent),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .focusRequester(priceFocusRequester),
+                                    )
+                                }
+                            }
+                        }
+                        if (priceError) {
+                            Text(
+                                text = "请输入有效价格",
+                                fontSize = 12.sp,
+                                color = palette.red,
+                                modifier = Modifier.padding(start = 72.dp, end = 16.dp, bottom = 10.dp),
+                            )
+                        }
+                    }
+
+                    IosGroupedDivider()
+
+                    val currentCategory = categories.firstOrNull { it.id == selectedCategoryId }
+                    IosValueRow(
+                        label = "分类",
+                        value = currentCategory?.let { CategoryTaxonomy.formatLabel(it.name, subcategory) } ?: "请选择",
+                        valueColor = if (currentCategory == null) palette.textTertiary else palette.textSecondary,
+                        accessory = RowAccessory.PICKER,
+                        onClick = { showCategoryPicker = true },
+                    )
+                }
+            }
+        }
+
+        // Section 2: 持有信息 (购入/加入日期、计费方式或冷静期)
+        item(key = "section_holding") {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                IosSectionHeader(title = if (kind == EntryKind.ASSET) "持有信息" else "心愿设置")
+                IosCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 20.dp,
+                    contentPadding = PaddingValues(0.dp),
+                    role = IosCardRole.GROUPED,
+                ) {
+                    IosValueRow(
+                        label = if (kind == EntryKind.ASSET) "购入日期" else "加入日期",
+                        value = CostCalculator.formatEpochDay(dateEpochDay),
+                        accessory = RowAccessory.PICKER,
+                        onClick = { showDatePicker = true },
+                    )
+                    IosGroupedDivider()
+                    AnimatedContent(
+                        targetState = kind,
+                        transitionSpec = {
+                            fadeIn(EverthingMotion.effectsTween(180)) togetherWith
+                                fadeOut(EverthingMotion.microTween())
+                        },
+                        label = "entryKindField",
+                    ) { currentKind ->
+                        if (currentKind == EntryKind.ASSET) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 52.dp)
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("计费方式", fontSize = 15.sp, color = palette.textPrimary)
+                                val modes = CalcMode.entries
+                                IosSlidingSegmentedControl(
+                                    items = listOf("按天", "按次"),
+                                    selectedIndex = modes.indexOf(calcMode).coerceAtLeast(0),
+                                    onSelect = { idx -> calcMode = modes[idx] },
+                                    modifier = Modifier.fillMaxWidth(0.42f),
+                                    height = 34.dp,
                                 )
                             }
-                            BasicTextField(
-                                value = priceText,
-                                onValueChange = {
-                                    priceText = CostCalculator.sanitizePriceInput(it)
-                                    priceError = false
-                                    priceManualEdited = true
-                                },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                textStyle = LocalTextStyle.current.copy(
-                                    fontSize = 22.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = palette.textPrimary,
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                cursorBrush = SolidColor(palette.accent),
-                                modifier = Modifier.fillMaxWidth(),
+                        } else {
+                            IosFormInputRow(
+                                label = "冷静期",
+                                value = cooldownText,
+                                onValueChange = { cooldownText = it.filter { c -> c.isDigit() } },
+                                placeholder = "默认 $defaultCooldownDays 天",
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             )
                         }
                     }
@@ -943,307 +1089,260 @@ fun AddEditScreen(
             }
         }
 
-        // Single Pure iOS Inset Grouped Settings Card
-        item {
-            IosCard(
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = 20.dp,
-                contentPadding = PaddingValues(0.dp),
-            ) {
-                val currentCategory = categories.firstOrNull { it.id == selectedCategoryId }
-                IosValueRow(
-                    label = "分类",
-                    value = currentCategory?.let { CategoryTaxonomy.formatLabel(it.name, subcategory) } ?: "请选择",
-                    valueColor = if (currentCategory == null) palette.textTertiary else palette.textSecondary,
-                    accessory = RowAccessory.PICKER,
-                    onClick = { showCategoryPicker = true },
-                )
-                IosGroupedDivider()
-                IosValueRow(
-                    label = if (kind == EntryKind.ASSET) "购入日期" else "加入日期",
-                    value = CostCalculator.formatEpochDay(dateEpochDay),
-                    accessory = RowAccessory.PICKER,
-                    onClick = { showDatePicker = true },
-                )
-                IosGroupedDivider()
-                AnimatedContent(
-                    targetState = kind,
-                    transitionSpec = {
-                        fadeIn(EverthingMotion.effectsTween(180)) togetherWith
-                            fadeOut(EverthingMotion.microTween())
-                    },
-                    label = "entryKindField",
-                ) { currentKind ->
-                    if (currentKind == EntryKind.ASSET) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text("计费方式", fontSize = 15.sp, color = palette.textPrimary)
-                            val modes = CalcMode.entries
-                            IosSlidingSegmentedControl(
-                                items = listOf("按天", "按次"),
-                                selectedIndex = modes.indexOf(calcMode).coerceAtLeast(0),
-                                onSelect = { idx -> calcMode = modes[idx] },
-                                modifier = Modifier.fillMaxWidth(0.42f),
-                                height = 34.dp,
+        // Section 3: 其他信息 (规格、质保期、换代关系、备注)
+        item(key = "section_other") {
+            val currentCategory = categories.firstOrNull { it.id == selectedCategoryId }
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                IosSectionHeader(title = "其他信息")
+                IosCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 20.dp,
+                    contentPadding = PaddingValues(0.dp),
+                    role = IosCardRole.GROUPED,
+                ) {
+                    SpecTagsSummaryRow(
+                        tags = specTags,
+                        onClick = { showSpecSheet = true },
+                    )
+                    val supportsDefaultWarranty = currentCategory != null &&
+                        WarrantyAndIdleEngine.supportsDefaultWarranty(currentCategory.name, name, iconKey)
+                    AnimatedVisibility(
+                        visible = kind == EntryKind.ASSET,
+                        enter = EverthingMotion.expandVertical(),
+                        exit = EverthingMotion.shrinkVertical(),
+                    ) {
+                        Column {
+                            IosGroupedDivider()
+                            val warrantyDisplay = when (val m = warrantyMonths) {
+                                null -> if (supportsDefaultWarranty) "1 年" else "无"
+                                0 -> "无"
+                                else -> WarrantyAndIdleEngine.formatWarrantyDuration(m)
+                            }
+                            val isNoWarranty = warrantyMonths == 0 || (warrantyMonths == null && !supportsDefaultWarranty)
+                            IosValueRow(
+                                label = "质保期",
+                                value = warrantyDisplay,
+                                valueColor = if (isNoWarranty) palette.textTertiary else palette.textSecondary,
+                                accessory = RowAccessory.PICKER,
+                                onClick = { showWarrantySheet = true },
                             )
                         }
-                    } else {
-                        IosFormInputRow(
-                            label = "冷静期",
-                            value = cooldownText,
-                            onValueChange = { cooldownText = it.filter { c -> c.isDigit() } },
-                            placeholder = "默认 $defaultCooldownDays 天",
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        )
                     }
-                }
-                IosGroupedDivider()
-                SpecTagsSummaryRow(
-                    tags = specTags,
-                    onClick = { showSpecSheet = true },
-                )
-                val supportsDefaultWarranty = currentCategory != null &&
-                    WarrantyAndIdleEngine.supportsDefaultWarranty(currentCategory.name, name, iconKey)
-                AnimatedVisibility(
-                    visible = kind == EntryKind.ASSET,
-                    enter = EverthingMotion.expandVertical(),
-                    exit = EverthingMotion.shrinkVertical(),
-                ) {
-                    Column {
-                        IosGroupedDivider()
-                        val warrantyDisplay = when (val m = warrantyMonths) {
-                            null -> if (supportsDefaultWarranty) "1 年" else "无"
-                            0 -> "无"
-                            else -> WarrantyAndIdleEngine.formatWarrantyDuration(m)
+                    AnimatedVisibility(
+                        visible = kind == EntryKind.ASSET,
+                        enter = EverthingMotion.expandVertical(),
+                        exit = EverthingMotion.shrinkVertical(),
+                    ) {
+                        val autoSuggestPrev = remember(allItems, editingAsset?.id, subcategory, replacedItemId, dismissedAutoReplaceIds, isEditing) {
+                            if (isEditing || replacedItemId != null) null
+                            else LineageCalculator.findActiveAutoSuggestion(
+                                allItems = allItems,
+                                editingItemId = editingAsset?.id,
+                                subcategory = subcategory,
+                            )?.takeIf { it.item.id !in dismissedAutoReplaceIds }
                         }
-                        val isNoWarranty = warrantyMonths == 0 || (warrantyMonths == null && !supportsDefaultWarranty)
-                        IosValueRow(
-                            label = "质保期",
-                            value = warrantyDisplay,
-                            valueColor = if (isNoWarranty) palette.textTertiary else palette.textSecondary,
-                            accessory = RowAccessory.PICKER,
-                            onClick = { showWarrantySheet = true },
-                        )
-                    }
-                }
-                AnimatedVisibility(
-                    visible = kind == EntryKind.ASSET,
-                    enter = EverthingMotion.expandVertical(),
-                    exit = EverthingMotion.shrinkVertical(),
-                ) {
-                    val autoSuggestPrev = remember(allItems, editingAsset?.id, subcategory, replacedItemId, dismissedAutoReplaceIds, isEditing) {
-                        if (isEditing || replacedItemId != null) null
-                        else LineageCalculator.findActiveAutoSuggestion(
-                            allItems = allItems,
-                            editingItemId = editingAsset?.id,
-                            subcategory = subcategory,
-                        )?.takeIf { it.item.id !in dismissedAutoReplaceIds }
-                    }
-                    Column {
-                        IosGroupedDivider()
-                        IosValueRow(
-                            label = "接替旧物",
-                            value = selectedPrev?.item?.name ?: "选填",
-                            valueColor = if (selectedPrev == null) palette.textTertiary else palette.textSecondary,
-                            accessory = RowAccessory.PICKER,
-                            onClick = { showPredecessorPicker = true },
-                        )
-                        AnimatedVisibility(
-                            visible = autoSuggestPrev != null,
-                            enter = EverthingMotion.expandVertical(),
-                            exit = EverthingMotion.shrinkVertical(),
-                        ) {
-                            autoSuggestPrev?.let { cand ->
-                                val cardShape = RoundedCornerShape(if (palette.isVintage) 10.dp else 14.dp)
-                                val btnShape = RoundedCornerShape(if (palette.isVintage) 8.dp else 10.dp)
-                                val cardBorder = if (palette.isVintage) palette.frameBorderInner else palette.hairline
-                                val primaryBg = if (palette.isVintage) palette.stampAccent else palette.accent
-                                val primaryFg = if (palette.isVintage) Color(0xFFFAF6EC) else palette.onAccent
-                                val secondaryBorder = if (palette.isVintage) palette.frameBorderOuter else palette.hairline
-                                val retireInteraction = remember { MutableInteractionSource() }
-                                val sellInteraction = remember { MutableInteractionSource() }
+                        Column {
+                            IosGroupedDivider()
+                            IosValueRow(
+                                label = "接替旧物",
+                                value = selectedPrev?.item?.name ?: "选填",
+                                valueColor = if (selectedPrev == null) palette.textTertiary else palette.textSecondary,
+                                accessory = RowAccessory.PICKER,
+                                onClick = { showPredecessorPicker = true },
+                            )
+                            AnimatedVisibility(
+                                visible = autoSuggestPrev != null,
+                                enter = EverthingMotion.expandVertical(),
+                                exit = EverthingMotion.shrinkVertical(),
+                            ) {
+                                autoSuggestPrev?.let { cand ->
+                                    val cardShape = RoundedCornerShape(if (palette.isVintage) 10.dp else 14.dp)
+                                    val btnShape = RoundedCornerShape(if (palette.isVintage) 8.dp else 10.dp)
+                                    val cardBorder = if (palette.isVintage) palette.frameBorderInner else palette.hairline
+                                    val primaryBg = if (palette.isVintage) palette.stampAccent else palette.accent
+                                    val primaryFg = if (palette.isVintage) Color(0xFFFAF6EC) else palette.onAccent
+                                    val secondaryBorder = if (palette.isVintage) palette.frameBorderOuter else palette.hairline
+                                    val retireInteraction = remember { MutableInteractionSource() }
+                                    val sellInteraction = remember { MutableInteractionSource() }
 
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 14.dp)
-                                        .clip(cardShape)
-                                        .background(palette.background.copy(alpha = if (palette.isDark) 0.58f else 0.78f))
-                                        .border(0.75.dp, cardBorder, cardShape)
-                                        .padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 14.dp)
+                                            .clip(cardShape)
+                                            .background(palette.background.copy(alpha = if (palette.isDark) 0.58f else 0.78f))
+                                            .border(0.75.dp, cardBorder, cardShape)
+                                            .padding(12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(10.dp),
                                     ) {
-                                        ItemThumbnail(
-                                            imageFile = resolveImage(cand.item.imagePath),
-                                            iconKey = cand.item.iconKey,
-                                            fallbackText = cand.item.name,
-                                            size = 36.dp,
-                                            cornerRadius = if (palette.isVintage) 8.dp else 10.dp,
-                                        )
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
-                                            Text(
-                                                text = "接替「${cand.item.name}」？",
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = palette.textPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
+                                            ItemThumbnail(
+                                                imageFile = resolveImage(cand.item.imagePath),
+                                                iconKey = cand.item.iconKey,
+                                                fallbackText = cand.item.name,
+                                                size = 36.dp,
+                                                cornerRadius = if (palette.isVintage) 8.dp else 10.dp,
                                             )
-                                            val usageMeta = if (cand.calcMode == CalcMode.BY_COUNT) {
-                                                "在役 · 已用 ${cand.breakdown.useCount} 次"
-                                            } else {
-                                                "在役 ${cand.breakdown.serviceDays} 天"
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                            ) {
+                                                Text(
+                                                    text = "接替「${cand.item.name}」？",
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = palette.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                val usageMeta = if (cand.calcMode == CalcMode.BY_COUNT) {
+                                                    "在役 · 已用 ${cand.breakdown.useCount} 次"
+                                                } else {
+                                                    "在役 ${cand.breakdown.serviceDays} 天"
+                                                }
+                                                Text(
+                                                    text = "$usageMeta · ${CostCalculator.formatEpochDay(cand.item.purchaseDate)} 购入",
+                                                    fontSize = 11.sp,
+                                                    color = palette.textSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                                )
                                             }
-                                            Text(
-                                                text = "$usageMeta · ${CostCalculator.formatEpochDay(cand.item.purchaseDate)} 购入",
-                                                fontSize = 11.sp,
-                                                color = palette.textSecondary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                style = TextStyle(fontFeatureSettings = "tnum"),
-                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(32.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        dismissedAutoReplaceIds = dismissedAutoReplaceIds + cand.item.id
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = IosIcons.Close,
+                                                    contentDescription = "忽略",
+                                                    tint = palette.textTertiary,
+                                                    modifier = Modifier.size(14.dp),
+                                                )
+                                            }
                                         }
-                                        Box(
-                                            modifier = Modifier
-                                                .size(32.dp)
-                                                .clip(CircleShape)
-                                                .clickable {
-                                                    dismissedAutoReplaceIds = dismissedAutoReplaceIds + cand.item.id
-                                                },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = IosIcons.Close,
-                                                contentDescription = "忽略",
-                                                tint = palette.textTertiary,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                        }
-                                    }
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(36.dp)
-                                                .iosPressScale(retireInteraction, pressedScale = 0.97f)
-                                                .clip(btnShape)
-                                                .background(primaryBg)
-                                                .clickable(
-                                                    interactionSource = retireInteraction,
-                                                    indication = androidx.compose.foundation.LocalIndication.current,
-                                                ) {
-                                                    replacedItemId = cand.item.id
-                                                    markReplacedStatus = ItemStatus.RETIRED
-                                                },
-                                            contentAlignment = Alignment.Center,
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         ) {
-                                            Text(
-                                                text = "接替并退役",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = primaryFg,
-                                            )
-                                        }
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .height(36.dp)
-                                                .iosPressScale(sellInteraction, pressedScale = 0.97f)
-                                                .clip(btnShape)
-                                                .background(palette.card)
-                                                .border(0.75.dp, secondaryBorder, btnShape)
-                                                .clickable(
-                                                    interactionSource = sellInteraction,
-                                                    indication = androidx.compose.foundation.LocalIndication.current,
-                                                ) {
-                                                    replacedItemId = cand.item.id
-                                                    markReplacedStatus = ItemStatus.SOLD
-                                                },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = "接替并售出",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = palette.textPrimary,
-                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(36.dp)
+                                                    .iosPressScale(retireInteraction, pressedScale = 0.97f)
+                                                    .clip(btnShape)
+                                                    .background(primaryBg)
+                                                    .clickable(
+                                                        interactionSource = retireInteraction,
+                                                        indication = androidx.compose.foundation.LocalIndication.current,
+                                                    ) {
+                                                        replacedItemId = cand.item.id
+                                                        markReplacedStatus = ItemStatus.RETIRED
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = "接替并退役",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = primaryFg,
+                                                )
+                                            }
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .height(36.dp)
+                                                    .iosPressScale(sellInteraction, pressedScale = 0.97f)
+                                                    .clip(btnShape)
+                                                    .background(palette.card)
+                                                    .border(0.75.dp, secondaryBorder, btnShape)
+                                                    .clickable(
+                                                        interactionSource = sellInteraction,
+                                                        indication = androidx.compose.foundation.LocalIndication.current,
+                                                    ) {
+                                                        replacedItemId = cand.item.id
+                                                        markReplacedStatus = ItemStatus.SOLD
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = "接替并售出",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = palette.textPrimary,
+                                                )
+                                            }
                                         }
                                     }
                                 }
                             }
-                        }
-                        val showPrevStatusPrompt = selectedPrev != null &&
-                            selectedPrev.status == ItemStatus.ACTIVE &&
-                            (replacedItemId != initialReplacedItemId || predecessorItem != null)
-                        AnimatedVisibility(
-                            visible = showPrevStatusPrompt,
-                            enter = EverthingMotion.expandVertical(),
-                            exit = EverthingMotion.shrinkVertical(),
-                        ) {
-                            Column {
-                                IosGroupedDivider()
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text("旧物状态", fontSize = 14.sp, color = palette.textSecondary)
-                                    val opts = listOf(null, ItemStatus.RETIRED, ItemStatus.SOLD)
-                                    IosSlidingSegmentedControl(
-                                        items = listOf("保持在役", "退役", "售出"),
-                                        selectedIndex = opts.indexOf(markReplacedStatus).coerceAtLeast(0),
-                                        onSelect = { idx -> markReplacedStatus = opts[idx] },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        height = 36.dp,
-                                    )
-                                }
-                                AnimatedVisibility(
-                                    visible = markReplacedStatus == ItemStatus.SOLD,
-                                    enter = EverthingMotion.expandVertical(),
-                                    exit = EverthingMotion.shrinkVertical(),
-                                ) {
-                                    Column {
-                                        IosGroupedDivider()
-                                        IosFormInputRow(
-                                            label = "旧物卖出价",
-                                            value = replacedResaleText,
-                                            onValueChange = { replacedResaleText = CostCalculator.sanitizePriceInput(it) },
-                                            placeholder = "元",
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            val showPrevStatusPrompt = selectedPrev != null &&
+                                selectedPrev.status == ItemStatus.ACTIVE &&
+                                (replacedItemId != initialReplacedItemId || predecessorItem != null)
+                            AnimatedVisibility(
+                                visible = showPrevStatusPrompt,
+                                enter = EverthingMotion.expandVertical(),
+                                exit = EverthingMotion.shrinkVertical(),
+                            ) {
+                                Column {
+                                    IosGroupedDivider()
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Text("旧物状态", fontSize = 14.sp, color = palette.textSecondary)
+                                        val opts = listOf(null, ItemStatus.RETIRED, ItemStatus.SOLD)
+                                        IosSlidingSegmentedControl(
+                                            items = listOf("保持在役", "退役", "售出"),
+                                            selectedIndex = opts.indexOf(markReplacedStatus).coerceAtLeast(0),
+                                            onSelect = { idx -> markReplacedStatus = opts[idx] },
+                                            modifier = Modifier.fillMaxWidth(),
+                                            height = 36.dp,
                                         )
+                                    }
+                                    AnimatedVisibility(
+                                        visible = markReplacedStatus == ItemStatus.SOLD,
+                                        enter = EverthingMotion.expandVertical(),
+                                        exit = EverthingMotion.shrinkVertical(),
+                                    ) {
+                                        Column {
+                                            IosGroupedDivider()
+                                            IosFormInputRow(
+                                                label = "旧物卖出价",
+                                                value = replacedResaleText,
+                                                onValueChange = { replacedResaleText = CostCalculator.sanitizePriceInput(it) },
+                                                placeholder = "元",
+                                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            )
+                                        }
                                     }
                                 }
                             }
                         }
                     }
+                    IosGroupedDivider()
+                    IosFormInputRow(
+                        label = "备注",
+                        value = note,
+                        onValueChange = { note = it },
+                        placeholder = "输入备注（选填）",
+                        singleLine = false,
+                    )
                 }
-                IosGroupedDivider()
-                IosFormInputRow(
-                    label = "备注",
-                    value = note,
-                    onValueChange = { note = it },
-                    placeholder = "选填",
-                    singleLine = false,
-                )
             }
+        }
         }
     }
 

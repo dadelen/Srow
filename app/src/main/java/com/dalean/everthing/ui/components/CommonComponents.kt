@@ -27,6 +27,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
@@ -41,7 +43,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -53,6 +57,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -132,6 +137,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.SubcomposeLayout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalContext
@@ -244,13 +250,16 @@ fun IosModalSheet(
 
     LaunchedEffect(sheetHeightPx > 0f) {
         if (sheetHeightPx > 0f && !dismissing) {
-            openProgress.animateTo(
-                targetValue = 1f,
-                animationSpec = EverthingMotion.sheetSpring(
-                    isVintage = isVintageNow,
-                    visibilityThreshold = 0.001f,
-                ),
-            )
+            withFrameNanos { }
+            if (!dismissing) {
+                openProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = EverthingMotion.sheetSpring(
+                        isVintage = isVintageNow,
+                        visibilityThreshold = 0.001f,
+                    ),
+                )
+            }
         }
     }
 
@@ -580,21 +589,31 @@ fun IosToastHost(
     Box(
         modifier = modifier
             .statusBarsPadding()
-            .padding(top = 10.dp, start = 20.dp, end = 20.dp),
+            .padding(top = 6.dp, start = 20.dp, end = 20.dp),
         contentAlignment = Alignment.TopCenter,
     ) {
         AnimatedVisibility(
             visible = currentData != null,
-            enter = slideInVertically(EverthingMotion.snappySpring(isVintage = palette.isVintage)) { -it - 24 } +
-                scaleIn(EverthingMotion.snappySpring(isVintage = palette.isVintage), initialScale = 0.95f) +
+            enter = slideInVertically(EverthingMotion.snappySpring(isVintage = palette.isVintage)) { -it - 20 } +
+                scaleIn(EverthingMotion.snappySpring(isVintage = palette.isVintage), initialScale = 0.96f) +
                 fadeIn(EverthingMotion.microTween()),
-            exit = slideOutVertically(EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST)) { -it - 24 } +
-                scaleOut(EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST), targetScale = 0.96f) +
+            exit = slideOutVertically(EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST)) { -it - 20 } +
+                scaleOut(EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST), targetScale = 0.97f) +
                 fadeOut(EverthingMotion.microTween()),
         ) {
             val data = currentData ?: lastData ?: return@AnimatedVisibility
-            val pillBg = if (palette.isDark) Color(0xFF2C2C2E) else Color(0xFF1C1C1E)
-            val pillText = Color(0xFFF2F2F7)
+            val toastShape = if (palette.isVintage) RoundedCornerShape(12.dp) else CircleShape
+            val surfaceBg = when {
+                palette.isVintage && palette.isDark -> Color(0xFF2B2824)
+                palette.isVintage -> palette.card
+                palette.isDark -> Color(0xFF262629)
+                else -> palette.card
+            }
+            val borderColor = when {
+                palette.isVintage -> palette.frameBorderOuter
+                palette.isDark -> Color.White.copy(alpha = 0.14f)
+                else -> palette.hairline
+            }
             var dragUpSum by remember(data) { mutableFloatStateOf(0f) }
             val resolvedTone = (data.visuals as? IosSnackbarVisuals)?.tone ?: run {
                 val msg = data.visuals.message
@@ -609,19 +628,12 @@ fun IosToastHost(
                     ToastTone.SUCCESS
                 }
             }
-            val (statusIcon, statusTint) = when (resolvedTone) {
-                ToastTone.SUCCESS -> IosIcons.CheckCircle to palette.green
-                ToastTone.ERROR -> IosIcons.WarningCircle to palette.red
-                ToastTone.INFO -> IosIcons.Info to palette.amber
+            val dotColor = when (resolvedTone) {
+                ToastTone.SUCCESS -> palette.green
+                ToastTone.ERROR -> palette.red
+                ToastTone.INFO -> if (palette.isVintage) palette.stampAccent else palette.textSecondary
             }
-            val iconPopScale = remember(data) { Animatable(0.78f) }
-            LaunchedEffect(data) {
-                delay(40L)
-                iconPopScale.animateTo(
-                    targetValue = 1f,
-                    animationSpec = EverthingMotion.spatialSpring(isVintage = palette.isVintage),
-                )
-            }
+            val actionColor = if (palette.isVintage) palette.stampAccent else palette.signal
 
             Row(
                 modifier = Modifier
@@ -637,59 +649,55 @@ fun IosToastHost(
                         )
                     }
                     .shadow(
-                        elevation = 14.dp,
-                        shape = CircleShape,
-                        ambientColor = Color.Black.copy(alpha = 0.16f),
-                        spotColor = Color.Black.copy(alpha = 0.22f),
+                        elevation = if (palette.isDark) 10.dp else 6.dp,
+                        shape = toastShape,
+                        ambientColor = Color.Black.copy(alpha = if (palette.isDark) 0.22f else 0.06f),
+                        spotColor = Color.Black.copy(alpha = if (palette.isDark) 0.28f else 0.10f),
                     )
-                    .clip(CircleShape)
-                    .background(pillBg)
-                    .then(
-                        if (palette.isDark) {
-                            Modifier.border(0.5.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                        } else {
-                            Modifier
-                        }
+                    .clip(toastShape)
+                    .background(surfaceBg)
+                    .border(
+                        width = if (palette.isVintage) 0.85.dp else 0.6.dp,
+                        color = borderColor,
+                        shape = toastShape,
                     )
-                    .padding(horizontal = 16.dp, vertical = 11.dp),
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Icon(
-                    imageVector = statusIcon,
-                    contentDescription = null,
-                    tint = statusTint,
+                Box(
                     modifier = Modifier
-                        .size(18.dp)
-                        .graphicsLayer {
-                            val s = iconPopScale.value
-                            scaleX = s
-                            scaleY = s
-                        },
+                        .size(6.5.dp)
+                        .clip(CircleShape)
+                        .background(dotColor),
                 )
                 Text(
                     text = data.visuals.message,
-                    color = pillText,
-                    fontSize = 14.sp,
+                    color = palette.textPrimary,
+                    fontSize = 13.sp,
+                    lineHeight = 17.sp,
                     fontWeight = FontWeight.Medium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 val actionLabel = data.visuals.actionLabel
                 if (!actionLabel.isNullOrBlank()) {
-                    Spacer(Modifier.width(4.dp))
                     Box(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
+                            .width(0.75.dp)
+                            .height(13.dp)
+                            .background(palette.hairline),
+                    )
+                    Text(
+                        text = actionLabel,
+                        color = actionColor,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
                             .clickable { data.performAction() }
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                    ) {
-                        Text(
-                            text = actionLabel,
-                            color = Color.White,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                    }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
                 }
             }
         }
@@ -717,7 +725,7 @@ fun IosSwitch(
     val trackHeight = 31.dp
     val trackPadding = 2.dp
     val thumbHeight = 27.dp
-    val thumbWidth by animateDpAsState(
+    val thumbWidthState = animateDpAsState(
         targetValue = if (pressed || isDragging) 32.dp else 27.dp,
         animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
         label = "iosSwitchThumbWidth",
@@ -728,7 +736,7 @@ fun IosSwitch(
         animationSpec = EverthingMotion.segmentSpring(isVintage = palette.isVintage),
         label = "iosSwitchProgress",
     )
-    val trackColor by animateColorAsState(
+    val trackColorState = animateColorAsState(
         targetValue = if (checked) palette.green else palette.secondaryContainer,
         animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
         label = "iosSwitchTrackColor",
@@ -742,7 +750,7 @@ fun IosSwitch(
 
     val trackWidthPx = with(density) { trackWidth.toPx() }
     val trackPaddingPx = with(density) { trackPadding.toPx() }
-    val thumbWidthPx = with(density) { thumbWidth.toPx() }
+    val hairlineColor = palette.hairline
 
     Box(
         modifier = modifier
@@ -752,12 +760,22 @@ fun IosSwitch(
                 toggleableState = ToggleableState(checked)
             }
             .clip(CircleShape)
-            .background(trackColor)
-            .border(
-                width = 0.5.dp,
-                color = palette.hairline.copy(alpha = palette.hairline.alpha * borderAlphaState.value),
-                shape = CircleShape,
-            )
+            .drawBehind {
+                val r = CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(color = trackColorState.value, cornerRadius = r)
+                val bAlpha = borderAlphaState.value
+                if (bAlpha > 0.001f) {
+                    val strokePx = 0.5.dp.toPx()
+                    val inset = strokePx / 2f
+                    drawRoundRect(
+                        color = hairlineColor.copy(alpha = hairlineColor.alpha * bAlpha),
+                        topLeft = Offset(inset, inset),
+                        size = Size(size.width - strokePx, size.height - strokePx),
+                        cornerRadius = r,
+                        style = Stroke(width = strokePx),
+                    )
+                }
+            }
             .graphicsLayer { alpha = if (enabled) 1f else 0.45f }
             .clickable(
                 enabled = enabled,
@@ -767,6 +785,7 @@ fun IosSwitch(
                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                 onCheckedChange(!checked)
             }
+            .systemGestureExclusion()
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 var toggledDuringDrag = false
@@ -805,10 +824,16 @@ fun IosSwitch(
         Box(
             modifier = Modifier
                 .offset {
-                    val maxTravelPx = (trackWidthPx - trackPaddingPx * 2f - thumbWidthPx).coerceAtLeast(0f)
+                    val curThumbWidthPx = thumbWidthState.value.toPx()
+                    val maxTravelPx = (trackWidthPx - trackPaddingPx * 2f - curThumbWidthPx).coerceAtLeast(0f)
                     IntOffset((maxTravelPx * thumbProgressState.value).roundToInt(), 0)
                 }
-                .size(width = thumbWidth, height = thumbHeight)
+                .layout { measurable, _ ->
+                    val w = thumbWidthState.value.roundToPx().coerceAtLeast(1)
+                    val h = thumbHeight.roundToPx().coerceAtLeast(1)
+                    val placeable = measurable.measure(Constraints.fixed(w, h))
+                    layout(w, h) { placeable.place(0, 0) }
+                }
                 .shadow(
                     elevation = 2.dp,
                     shape = CircleShape,
@@ -821,55 +846,93 @@ fun IosSwitch(
     }
 }
 
+enum class IosCardRole {
+    /** Hero summary & primary highlight surface (higher visual elevation / vintage archival double frame). */
+    HERO,
+    /** Standard grouped form, settings, or fact section (lightweight container, low chrome). */
+    GROUPED,
+    /** Individual clickable item card in grids or lists. */
+    ITEM,
+    /** Floating / modal overlay cards such as action sheets. */
+    OVERLAY,
+}
+
 @Composable
 fun IosCard(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = EverthingDimens.ItemCardRadius,
     contentPadding: PaddingValues = PaddingValues(16.dp),
+    role: IosCardRole = IosCardRole.GROUPED,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = LocalEverthingPalette.current
     val effectiveRadius = if (palette.isVintage) minOf(cornerRadius, 12.dp) else cornerRadius
-    val shape = RoundedCornerShape(effectiveRadius)
+    val shape = remember(effectiveRadius) { RoundedCornerShape(effectiveRadius) }
+    val usesArchivalDoubleFrame = palette.isVintage && (role == IosCardRole.HERO || role == IosCardRole.OVERLAY)
     val surfaceModifier = if (palette.isVintage) {
-        Modifier
-            .vintageArchivalCardSurface(
-                cardColor = palette.card,
-                outerBorderColor = palette.frameBorderOuter,
-                innerBorderColor = palette.frameBorderInner,
-                isDark = palette.isDark,
-                cornerRadius = effectiveRadius,
-            )
-            .clip(shape)
-    } else {
-        val cardShadow = if (palette.isDark) {
+        if (usesArchivalDoubleFrame) {
             Modifier
+                .vintageArchivalCardSurface(
+                    cardColor = palette.card,
+                    outerBorderColor = palette.frameBorderOuter,
+                    innerBorderColor = palette.frameBorderInner,
+                    isDark = palette.isDark,
+                    cornerRadius = effectiveRadius,
+                )
+                .clip(shape)
         } else {
+            Modifier
+                .vintageGroupedCardSurface(
+                    cardColor = palette.card,
+                    borderColor = palette.frameBorderOuter,
+                    isDark = palette.isDark,
+                    cornerRadius = effectiveRadius,
+                )
+                .clip(shape)
+        }
+    } else {
+        val cardElevation = when {
+            palette.isDark -> 0.dp
+            role == IosCardRole.HERO -> 3.dp
+            role == IosCardRole.OVERLAY -> 6.dp
+            role == IosCardRole.ITEM -> 1.5.dp
+            else -> 0.dp
+        }
+        val cardShadow = if (cardElevation > 0.dp) {
             Modifier.shadow(
-                elevation = 2.dp,
+                elevation = cardElevation,
                 shape = shape,
-                ambientColor = Color.Black.copy(alpha = 0.04f),
-                spotColor = Color.Black.copy(alpha = 0.05f),
+                ambientColor = Color.Black.copy(alpha = if (role == IosCardRole.HERO) 0.05f else 0.035f),
+                spotColor = Color.Black.copy(alpha = if (role == IosCardRole.HERO) 0.07f else 0.045f),
             )
+        } else {
+            Modifier
+        }
+        val subtleBorder = if (role == IosCardRole.GROUPED || (palette.isDark && role == IosCardRole.ITEM)) {
+            Modifier.border(0.5.dp, palette.hairline, shape)
+        } else {
+            Modifier
         }
         cardShadow
             .clip(shape)
             .background(palette.card)
+            .then(subtleBorder)
     }
     val pressModifier = if (onClick != null) {
         val interactionSource = remember { MutableInteractionSource() }
         val pressed by interactionSource.collectIsPressedAsState()
         val pressTarget = if (palette.isVintage) 0.99f else 0.985f
-        val pressScale by animateFloatAsState(
+        val pressScaleState = animateFloatAsState(
             targetValue = if (pressed) pressTarget else 1f,
             animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
             label = "cardPressScale",
         )
         Modifier
             .graphicsLayer {
-                scaleX = pressScale
-                scaleY = pressScale
+                val s = pressScaleState.value
+                scaleX = s
+                scaleY = s
             }
             .then(surfaceModifier)
             .clickable(
@@ -881,7 +944,7 @@ fun IosCard(
         surfaceModifier
     }
 
-    val effectivePadding = if (palette.isVintage && contentPadding == PaddingValues(0.dp)) {
+    val effectivePadding = if (usesArchivalDoubleFrame && contentPadding == PaddingValues(0.dp)) {
         PaddingValues(5.dp)
     } else {
         contentPadding
@@ -891,6 +954,61 @@ fun IosCard(
         content = content,
     )
 }
+
+@Composable
+fun IosSectionHeader(
+    title: String,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    trailing: (@Composable RowScope.() -> Unit)? = null,
+) {
+    val palette = LocalEverthingPalette.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = title,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (trailing != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                content = trailing,
+            )
+        }
+    }
+}
+
+private data class VintageDividerCacheKey(
+    val wPx: Int,
+    val hPx: Int,
+    val inkArgb: ULong,
+)
 
 @Composable
 fun IosGroupedDivider(modifier: Modifier = Modifier) {
@@ -911,48 +1029,61 @@ fun IosGroupedDivider(modifier: Modifier = Modifier) {
                 .height(1.4.dp)
                 .drawWithCache {
                     val w = size.width
-                    val y = size.height * 0.5f
-                    val stepPx = 4.2.dp.toPx()
-                    val jitterPx = 0.24.dp.toPx()
-                    val divSeed = (w.toInt() * 13) xor 0x51A7
-                    val mainPath = buildLetterpressLinePath(
-                        startX = 0f,
-                        startY = y,
-                        endX = w,
-                        endY = y,
-                        stepPx = stepPx,
-                        jitterPx = jitterPx,
-                        gapChance = 0.03f,
-                        seed = divSeed,
-                    )
-                    val roughPath = buildLetterpressLinePath(
-                        startX = 0f,
-                        startY = y + 0.18.dp.toPx(),
-                        endX = w,
-                        endY = y + 0.18.dp.toPx(),
-                        stepPx = stepPx * 1.15f,
-                        jitterPx = jitterPx * 1.25f,
-                        gapChance = 0.15f,
-                        seed = divSeed xor 0x3D19,
-                    )
-                    val grains = buildList {
-                        appendSegmentEdgeGrains(
-                            out = this,
+                    val h = size.height
+                    val wPx = w.roundToInt()
+                    val hPx = h.roundToInt().coerceAtLeast(1)
+                    val padPx = kotlin.math.ceil(2.dp.toPx()).toInt()
+                    val cacheKey = VintageDividerCacheKey(wPx, hPx, inkColor.value)
+
+                    val baked = VintageRasterCache.getOrBake(
+                        key = cacheKey,
+                        widthPx = wPx,
+                        heightPx = hPx,
+                        padPx = padPx,
+                        density = this,
+                        layoutDirection = layoutDirection,
+                    ) {
+                        val y = h * 0.5f
+                        val stepPx = 4.2.dp.toPx()
+                        val jitterPx = 0.24.dp.toPx()
+                        val divSeed = (w.toInt() * 13) xor 0x51A7
+                        val mainPath = buildLetterpressLinePath(
                             startX = 0f,
                             startY = y,
                             endX = w,
                             endY = y,
-                            spacingPx = 5.5.dp.toPx(),
-                            spreadPx = 0.95.dp.toPx(),
-                            minRadiusPx = 0.25.dp.toPx(),
-                            maxRadiusPx = 0.52.dp.toPx(),
-                            densityChance = 0.55f,
-                            seed = divSeed xor 0x7A11,
+                            stepPx = stepPx,
+                            jitterPx = jitterPx,
+                            gapChance = 0.03f,
+                            seed = divSeed,
                         )
-                    }
-                    val mainStroke = Stroke(width = 0.72.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                    val roughStroke = Stroke(width = 0.45.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                    onDrawBehind {
+                        val roughPath = buildLetterpressLinePath(
+                            startX = 0f,
+                            startY = y + 0.18.dp.toPx(),
+                            endX = w,
+                            endY = y + 0.18.dp.toPx(),
+                            stepPx = stepPx * 1.15f,
+                            jitterPx = jitterPx * 1.25f,
+                            gapChance = 0.15f,
+                            seed = divSeed xor 0x3D19,
+                        )
+                        val grains = buildList {
+                            appendSegmentEdgeGrains(
+                                out = this,
+                                startX = 0f,
+                                startY = y,
+                                endX = w,
+                                endY = y,
+                                spacingPx = 5.5.dp.toPx(),
+                                spreadPx = 0.95.dp.toPx(),
+                                minRadiusPx = 0.25.dp.toPx(),
+                                maxRadiusPx = 0.52.dp.toPx(),
+                                densityChance = 0.55f,
+                                seed = divSeed xor 0x7A11,
+                            )
+                        }
+                        val mainStroke = Stroke(width = 0.72.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                        val roughStroke = Stroke(width = 0.45.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
                         drawPath(path = mainPath, color = inkColor, style = mainStroke)
                         drawPath(path = roughPath, color = roughColor, style = roughStroke)
                         grains.forEach { g ->
@@ -961,6 +1092,13 @@ fun IosGroupedDivider(modifier: Modifier = Modifier) {
                                 radius = g.radius,
                                 center = g.center,
                             )
+                        }
+                    }
+
+                    val drawOffset = Offset(-padPx.toFloat(), -padPx.toFloat())
+                    onDrawBehind {
+                        if (baked != null) {
+                            drawImage(image = baked, topLeft = drawOffset)
                         }
                     }
                 },
@@ -976,50 +1114,64 @@ fun IosFormInputRow(
     placeholder: String,
     required: Boolean = false,
     isError: Boolean = false,
+    errorText: String? = null,
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: androidx.compose.foundation.text.KeyboardActions = androidx.compose.foundation.text.KeyboardActions.Default,
     singleLine: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val palette = LocalEverthingPalette.current
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            text = label,
-            fontSize = 15.sp,
-            color = if (isError) palette.red else palette.textPrimary,
-        )
-        Box(
-            modifier = Modifier.weight(1f),
-            contentAlignment = Alignment.CenterEnd,
+    Column(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (value.isEmpty()) {
-                Text(
-                    text = placeholder,
-                    fontSize = 15.sp,
-                    color = if (isError) palette.red.copy(alpha = 0.75f) else palette.textSecondary.copy(alpha = 0.65f),
-                    textAlign = TextAlign.End,
-                    maxLines = 1,
+            Text(
+                text = label,
+                fontSize = 15.sp,
+                color = if (isError) palette.red else palette.textPrimary,
+            )
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                if (value.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        fontSize = 15.sp,
+                        color = if (isError) palette.red.copy(alpha = 0.75f) else palette.textTertiary,
+                        textAlign = TextAlign.End,
+                        maxLines = 1,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = singleLine,
+                    keyboardOptions = keyboardOptions,
+                    keyboardActions = keyboardActions,
+                    textStyle = LocalTextStyle.current.copy(
+                        fontSize = 15.sp,
+                        color = palette.textPrimary,
+                        textAlign = TextAlign.End,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    cursorBrush = SolidColor(palette.accent),
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = singleLine,
-                keyboardOptions = keyboardOptions,
-                textStyle = LocalTextStyle.current.copy(
-                    fontSize = 15.sp,
-                    color = palette.textPrimary,
-                    textAlign = TextAlign.End,
-                    fontFeatureSettings = "tnum",
-                ),
-                cursorBrush = SolidColor(palette.accent),
-                modifier = Modifier.fillMaxWidth(),
+        }
+        if (isError && !errorText.isNullOrBlank()) {
+            Text(
+                text = errorText,
+                fontSize = 12.sp,
+                color = palette.red,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
             )
         }
     }
@@ -1046,8 +1198,9 @@ fun IosValueRow(
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = if (singleLineValue) Alignment.CenterVertically else Alignment.Top,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1109,15 +1262,17 @@ fun ItemThumbnail(
 ) {
     val palette = LocalEverthingPalette.current
     val context = LocalContext.current
-    val shape = RoundedCornerShape(cornerRadius)
+    val sizePx = with(LocalDensity.current) { size.roundToPx().coerceAtLeast(1) }
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
     val model: Any = if (imageFile != null) {
         imageFile
     } else {
         ItemIconCatalog.assetUriFor(iconKey)
     }
-    val request = remember(model) {
+    val request = remember(model, sizePx) {
         ImageRequest.Builder(context)
             .data(model)
+            .size(sizePx, sizePx)
             .crossfade(160)
             .build()
     }
@@ -1778,7 +1933,7 @@ fun MicroCheckInButton(
     }
 
     val confirmBg = palette.green.copy(alpha = if (palette.isDark) 0.24f else 0.14f)
-    val animatedBg by animateColorAsState(
+    val animatedBgState = animateColorAsState(
         targetValue = if (confirmed) confirmBg else containerColor,
         animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
         label = "checkInBg",
@@ -1788,12 +1943,12 @@ fun MicroCheckInButton(
         animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
         label = "checkInTint",
     )
-    val animatedBorder = borderColor?.let { baseBorder ->
+    val animatedBorderState = borderColor?.let { baseBorder ->
         animateColorAsState(
             targetValue = if (confirmed) palette.green.copy(alpha = 0.72f) else baseBorder,
             animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
             label = "checkInBorder",
-        ).value
+        )
     }
 
     val floatDistancePx = remember(density, palette.isVintage) {
@@ -1817,14 +1972,17 @@ fun MicroCheckInButton(
             modifier = Modifier
                 .size(buttonSize)
                 .clip(CircleShape)
-                .background(animatedBg)
-                .then(
-                    if (animatedBorder != null) {
-                        Modifier.border(borderWidth, animatedBorder, CircleShape)
-                    } else {
-                        Modifier
+                .drawBehind {
+                    drawCircle(color = animatedBgState.value)
+                    if (animatedBorderState != null) {
+                        val strokePx = borderWidth.toPx()
+                        drawCircle(
+                            color = animatedBorderState.value,
+                            radius = (size.minDimension - strokePx) / 2f,
+                            style = Stroke(width = strokePx),
+                        )
                     }
-                ),
+                },
             contentAlignment = Alignment.Center,
         ) {
             AnimatedContent(
@@ -2538,21 +2696,25 @@ fun IosSlidingSegmentedControl(
         Color.Black.copy(alpha = 0.04f)
     }
 
-    val thumbGloss = Brush.verticalGradient(
-        colors = if (palette.isDark) {
-            listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.02f))
-        } else {
-            listOf(Color.White.copy(alpha = 0.90f), Color.White.copy(alpha = 0.0f))
-        },
-    )
+    val thumbGloss = remember(palette.isDark) {
+        Brush.verticalGradient(
+            colors = if (palette.isDark) {
+                listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.02f))
+            } else {
+                listOf(Color.White.copy(alpha = 0.90f), Color.White.copy(alpha = 0.0f))
+            },
+        )
+    }
 
-    val thumbBorder = Brush.verticalGradient(
-        colors = if (palette.isDark) {
-            listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.06f))
-        } else {
-            listOf(Color.White.copy(alpha = 0.95f), Color.Black.copy(alpha = 0.06f))
-        },
-    )
+    val thumbBorder = remember(palette.isDark) {
+        Brush.verticalGradient(
+            colors = if (palette.isDark) {
+                listOf(Color.White.copy(alpha = 0.28f), Color.White.copy(alpha = 0.06f))
+            } else {
+                listOf(Color.White.copy(alpha = 0.95f), Color.Black.copy(alpha = 0.06f))
+            },
+        )
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -2562,9 +2724,12 @@ fun IosSlidingSegmentedControl(
             .background(trackColor)
             .border(0.5.dp, trackBorderColor, CircleShape)
             .padding(3.dp)
+            .systemGestureExclusion()
             .pointerInput(count) {
                 var lastHapticIdx = currentSelected ?: 0
-                detectHorizontalDragGestures(
+                val cancelAboveY = -28.dp.toPx()
+                detectStrictHorizontalScrub(
+                    cancelAboveYPx = cancelAboveY,
                     onDragStart = { offset ->
                         isDragging = true
                         val slotPx = size.width.toFloat() / count
@@ -2577,9 +2742,9 @@ fun IosSlidingSegmentedControl(
                             currentOnSelect(idx)
                         }
                     },
-                    onHorizontalDrag = { change, _ ->
+                    onHorizontalDrag = { pos ->
                         val slotPx = size.width.toFloat() / count
-                        val rawPos = (change.position.x / slotPx) - 0.5f
+                        val rawPos = (pos.x / slotPx) - 0.5f
                         val lastIdx = (count - 1).toFloat()
                         val clampedPos = when {
                             rawPos < 0f -> rawPos * 0.22f
@@ -2694,81 +2859,107 @@ fun IosSlidingSegmentedControl(
                 .heightIn(min = (height - 6.dp).coerceAtLeast(28.dp)),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val minItemHeight = (height - 6.dp).coerceAtLeast(28.dp)
             segmentedItems.forEachIndexed { index, item ->
-                val isSelected = selectedIndex == index
-                val contentColor by animateColorAsState(
-                    targetValue = if (isSelected) selectedTextColor else unselectedTextColor,
-                    animationSpec = EverthingMotion.effectsTween(150),
-                    label = "segTextColor_$index",
+                SegmentedControlItem(
+                    item = item,
+                    index = index,
+                    isSelected = selectedIndex == index,
+                    selectedTextColor = selectedTextColor,
+                    unselectedTextColor = unselectedTextColor,
+                    minHeight = minItemHeight,
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelect(index)
+                    },
+                    modifier = Modifier.weight(1f),
                 )
-                val badgeAlpha by animateFloatAsState(
-                    targetValue = if (isSelected) 0.65f else 0.55f,
-                    animationSpec = EverthingMotion.effectsTween(150),
-                    label = "segBadgeAlpha_$index",
-                )
-                val interactionSource = remember { MutableInteractionSource() }
-                val pressed by interactionSource.collectIsPressedAsState()
-                val itemScaleState = animateFloatAsState(
-                    targetValue = if (pressed) 0.96f else 1f,
-                    animationSpec = EverthingMotion.snappySpring(),
-                    label = "segItemScale_$index",
-                )
+            }
+        }
+    }
+}
 
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = (height - 6.dp).coerceAtLeast(28.dp))
-                        .clip(CircleShape)
-                        .clickable(
-                            interactionSource = interactionSource,
-                            indication = null,
-                        ) {
-                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onSelect(index)
-                        },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .graphicsLayer {
-                                val s = itemScaleState.value
-                                scaleX = s
-                                scaleY = s
-                            }
-                            .padding(horizontal = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
-                    ) {
-                        if (item.icon != null) {
-                            Icon(
-                                imageVector = item.icon,
-                                contentDescription = null,
-                                tint = contentColor,
-                                modifier = Modifier.size(14.dp),
-                            )
-                        }
-                        Text(
-                            text = item.label,
-                            fontSize = 13.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                            color = contentColor,
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        if (!item.badge.isNullOrEmpty()) {
-                            Text(
-                                text = item.badge,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = contentColor.copy(alpha = badgeAlpha),
-                                maxLines = 1,
-                                softWrap = false,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                            )
-                        }
-                    }
+@Composable
+private fun SegmentedControlItem(
+    item: SegmentedItem,
+    index: Int,
+    isSelected: Boolean,
+    selectedTextColor: Color,
+    unselectedTextColor: Color,
+    minHeight: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val contentColor by animateColorAsState(
+        targetValue = if (isSelected) selectedTextColor else unselectedTextColor,
+        animationSpec = EverthingMotion.effectsTween(150),
+        label = "segTextColor_$index",
+    )
+    val badgeAlphaState = animateFloatAsState(
+        targetValue = if (isSelected) 0.65f else 0.55f,
+        animationSpec = EverthingMotion.effectsTween(150),
+        label = "segBadgeAlpha_$index",
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val itemScaleState = animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = EverthingMotion.snappySpring(),
+        label = "segItemScale_$index",
+    )
+
+    Box(
+        modifier = modifier
+            .heightIn(min = minHeight)
+            .clip(CircleShape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .graphicsLayer {
+                    val s = itemScaleState.value
+                    scaleX = s
+                    scaleY = s
                 }
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterHorizontally),
+        ) {
+            if (item.icon != null) {
+                Icon(
+                    imageVector = item.icon,
+                    contentDescription = null,
+                    tint = contentColor,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+            Text(
+                text = item.label,
+                fontSize = 13.sp,
+                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                color = contentColor,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!item.badge.isNullOrEmpty()) {
+                Text(
+                    text = item.badge,
+                    fontSize = 11.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    color = contentColor,
+                    maxLines = 1,
+                    softWrap = false,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    modifier = Modifier.graphicsLayer {
+                        alpha = badgeAlphaState.value
+                    },
+                )
             }
         }
     }
@@ -3225,6 +3416,7 @@ private fun CategorySheetRow(
 @Composable
 fun IosConfirmSheet(
     title: String? = null,
+    message: String? = null,
     confirmText: String,
     isDestructive: Boolean = true,
     onConfirm: () -> Unit,
@@ -3249,23 +3441,37 @@ fun IosConfirmSheet(
                 modifier = Modifier.fillMaxWidth(),
                 cornerRadius = 22.dp,
                 contentPadding = PaddingValues(0.dp),
+                role = IosCardRole.OVERLAY,
             ) {
-                if (!title.isNullOrBlank()) {
-                    Box(
+                if (!title.isNullOrBlank() || !message.isNullOrBlank()) {
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 20.dp, vertical = 14.dp),
-                        contentAlignment = Alignment.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Text(
-                            text = title,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.textSecondary,
-                            textAlign = TextAlign.Center,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        if (!title.isNullOrBlank()) {
+                            Text(
+                                text = title,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        if (!message.isNullOrBlank()) {
+                            Text(
+                                text = message,
+                                fontSize = 12.5.sp,
+                                color = palette.textSecondary,
+                                textAlign = TextAlign.Center,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                     HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
                 }
@@ -3294,6 +3500,143 @@ fun IosConfirmSheet(
                 modifier = Modifier.fillMaxWidth(),
                 cornerRadius = 22.dp,
                 contentPadding = PaddingValues(0.dp),
+                role = IosCardRole.OVERLAY,
+                onClick = { dismissAnd(onDismiss) },
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "取消",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun BackupImportModeSheet(
+    summaryText: String?,
+    onSelectMerge: () -> Unit,
+    onSelectOverwrite: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val palette = LocalEverthingPalette.current
+    IosModalSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color.Transparent,
+        showDragHandle = false,
+    ) {
+        val dismissAnd = LocalIosSheetDismiss.current ?: { it() }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 14.dp)
+                .padding(bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            IosCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 22.dp,
+                contentPadding = PaddingValues(0.dp),
+                role = IosCardRole.OVERLAY,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "选择导入方式",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                        textAlign = TextAlign.Center,
+                    )
+                    if (!summaryText.isNullOrBlank()) {
+                        Text(
+                            text = summaryText,
+                            fontSize = 12.5.sp,
+                            color = palette.textSecondary,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            dismissAnd {
+                                onDismiss()
+                                onSelectMerge()
+                            }
+                        }
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "合并导入（保留本地）",
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.accent,
+                    )
+                    Text(
+                        text = "跳过重复项，保留现有记录与外观设置",
+                        fontSize = 12.sp,
+                        color = palette.textTertiary,
+                    )
+                }
+
+                HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            dismissAnd {
+                                onDismiss()
+                                onSelectOverwrite()
+                            }
+                        }
+                        .padding(horizontal = 20.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "覆盖恢复（清空本地）",
+                        fontSize = 16.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.red,
+                    )
+                    Text(
+                        text = "清空当前所有数据并按备份完整还原",
+                        fontSize = 12.sp,
+                        color = palette.textTertiary,
+                    )
+                }
+            }
+
+            IosCard(
+                modifier = Modifier.fillMaxWidth(),
+                cornerRadius = 22.dp,
+                contentPadding = PaddingValues(0.dp),
+                role = IosCardRole.OVERLAY,
                 onClick = { dismissAnd(onDismiss) },
             ) {
                 Box(
@@ -3500,6 +3843,7 @@ fun WrapFlowRow(
     horizontalSpacing: Dp = 6.dp,
     verticalSpacing: Dp = 6.dp,
     centerHorizontally: Boolean = false,
+    alignEnd: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     Layout(
@@ -3550,7 +3894,11 @@ fun WrapFlowRow(
             rows.forEachIndexed { rowIndex, row ->
                 val rowW = rowWidths[rowIndex]
                 val rowH = rowHeights[rowIndex]
-                var x = if (centerHorizontally) ((layoutWidth - rowW) / 2).coerceAtLeast(0) else 0
+                var x = when {
+                    centerHorizontally -> ((layoutWidth - rowW) / 2).coerceAtLeast(0)
+                    alignEnd -> (layoutWidth - rowW).coerceAtLeast(0)
+                    else -> 0
+                }
                 row.forEach { placeable ->
                     placeable.placeRelative(x, y + (rowH - placeable.height) / 2)
                     x += placeable.width + hGap
@@ -3606,6 +3954,94 @@ fun SpecTagChip(
 }
 
 /**
+ * Directional horizontal scrub recognizer for floating docks and sliding segmented controls:
+ * - Requires clear horizontal intent (`|dx| > touchSlop && |dx| >= |dy| * 1.4f`) before locking,
+ *   so vertical scrolls and bottom swipe-up home/recents gestures are never hijacked.
+ * - Cancels cleanly if the finger moves sharply upward above [cancelAboveYPx].
+ */
+internal suspend fun androidx.compose.ui.input.pointer.PointerInputScope.detectStrictHorizontalScrub(
+    cancelAboveYPx: Float = Float.NEGATIVE_INFINITY,
+    onDragStart: (androidx.compose.ui.geometry.Offset) -> Unit,
+    onHorizontalDrag: (androidx.compose.ui.geometry.Offset) -> Unit,
+    onDragEnd: () -> Unit,
+    onDragCancel: () -> Unit,
+) {
+    val slop = viewConfiguration.touchSlop
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false)
+        var locked = false
+        var totalDx = 0f
+        var totalDy = 0f
+        var lastPos = down.position
+        while (true) {
+            val event = awaitPointerEvent()
+            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            if (!change.pressed) {
+                if (locked) onDragEnd()
+                break
+            }
+            val pos = change.position
+            val stepDx = pos.x - lastPos.x
+            val stepDy = pos.y - lastPos.y
+            lastPos = pos
+            if (!locked) {
+                if (change.isConsumed) break
+                totalDx += stepDx
+                totalDy += stepDy
+                val absX = kotlin.math.abs(totalDx)
+                val absY = kotlin.math.abs(totalDy)
+                if (absY > slop && absY * 1.4f > absX) {
+                    break
+                }
+                if (absX > slop && absX >= absY * 1.4f) {
+                    locked = true
+                    change.consume()
+                    onDragStart(pos)
+                }
+            } else {
+                if (pos.y < cancelAboveYPx) {
+                    onDragCancel()
+                    break
+                }
+                change.consume()
+                onHorizontalDrag(pos)
+            }
+        }
+    }
+}
+
+/**
+ * Top edge status-bar protection overlay: keeps system status bar (clock, battery, icons)
+ * clearly legible over edge-to-edge scrolling content without harsh rectangular clipping.
+ */
+@Composable
+fun StatusBarFadeOverlay(
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalEverthingPalette.current
+    val density = LocalDensity.current
+    val statusBarHeight = with(density) {
+        WindowInsets.statusBars.getTop(this).toDp()
+    }
+    if (statusBarHeight <= 0.dp) return
+    val fadeHeight = 10.dp
+    val totalHeight = statusBarHeight + fadeHeight
+    val solidStop = (statusBarHeight / totalHeight).coerceIn(0.55f, 0.92f)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(totalHeight)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to palette.background,
+                    solidStop to palette.background.copy(alpha = 0.96f),
+                    1.0f to palette.background.copy(alpha = 0f),
+                )
+            ),
+    )
+}
+
+/**
  * Measures [hero] first so [content] immediately receives the exact [heroHeight] on frame 0
  * (zero layout jump). Places [hero] above [content] and translates it strictly in the layer
  * phase via [heroTranslationYPx] for 120Hz scroll lockstep without relayouts.
@@ -3628,6 +4064,10 @@ fun ScrollLinkedHeroLayout(
             content(heroHeightDp)
         }.map { it.measure(constraints) }
 
+        val scrimPlaceables = subcompose("status_scrim") {
+            StatusBarFadeOverlay()
+        }.map { it.measure(constraints.copy(minHeight = 0)) }
+
         layout(constraints.maxWidth, constraints.maxHeight) {
             contentPlaceables.forEach { it.placeRelative(0, 0) }
             heroPlaceables.forEach { placeable ->
@@ -3635,6 +4075,7 @@ fun ScrollLinkedHeroLayout(
                     translationY = heroTranslationYPx()
                 }
             }
+            scrimPlaceables.forEach { it.placeRelative(0, 0) }
         }
     }
 }

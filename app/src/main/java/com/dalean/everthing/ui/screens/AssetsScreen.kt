@@ -2,7 +2,6 @@ package com.dalean.everthing.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
@@ -35,6 +34,8 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -53,14 +54,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.dalean.everthing.data.model.CalcMode
 import com.dalean.everthing.data.model.ItemAttention
 import com.dalean.everthing.data.model.ItemStatus
@@ -70,6 +76,7 @@ import com.dalean.everthing.ui.MainUiState
 import com.dalean.everthing.ui.components.AnimatedMoneyText
 import com.dalean.everthing.ui.components.BlankStampSlotCard
 import com.dalean.everthing.ui.components.IosCard
+import com.dalean.everthing.ui.components.IosCardRole
 import com.dalean.everthing.ui.components.IosGroupedDivider
 import com.dalean.everthing.ui.components.IosIcons
 import com.dalean.everthing.ui.components.IosModalSheet
@@ -109,26 +116,35 @@ fun AssetsScreen(
 ) {
     val palette = LocalEverthingPalette.current
     var showAttentionSheet by remember { mutableStateOf(false) }
+    var showTierRuleSheet by remember { mutableStateOf(false) }
 
     val statuses: List<ItemStatus?> = remember {
         listOf(null, ItemStatus.ACTIVE, ItemStatus.SOLD, ItemStatus.RETIRED)
     }
-    val statusItems = listOf(
-        SegmentedItem(label = "全部", badge = "${state.allItems.size}"),
-        SegmentedItem(label = "在役", badge = "${state.assetSummary.activeCount}"),
-        SegmentedItem(label = "售出", badge = "${state.assetSummary.soldCount}"),
-        SegmentedItem(label = "退役", badge = "${state.assetSummary.retiredCount}"),
-    )
+    val statusItems = remember(
+        state.allItems.size,
+        state.assetSummary.activeCount,
+        state.assetSummary.soldCount,
+        state.assetSummary.retiredCount,
+    ) {
+        listOf(
+            SegmentedItem(label = "全部", badge = "${state.allItems.size}"),
+            SegmentedItem(label = "在役", badge = "${state.assetSummary.activeCount}"),
+            SegmentedItem(label = "售出", badge = "${state.assetSummary.soldCount}"),
+            SegmentedItem(label = "退役", badge = "${state.assetSummary.retiredCount}"),
+        )
+    }
     val selectedIdx = statuses.indexOf(state.selectedStatusFilter).coerceAtLeast(0)
 
-    // Keep an independent LazyGridState per filter so outgoing grids never jump during exit
+    // Keep an independent LazyGridState per filter page so pages stay warm and never flicker
     val filterGridStates = remember(gridState) { mutableMapOf<ItemStatus?, LazyGridState>(null to gridState) }
     fun gridStateFor(filter: ItemStatus?): LazyGridState =
         filterGridStates.getOrPut(filter) { LazyGridState() }
 
-    val activeGridState = gridStateFor(state.selectedStatusFilter)
-    val heroSwitchOffset = remember { Animatable(0f) }
-    var lastRenderedHeroOffset by remember { mutableFloatStateOf(0f) }
+    val pagerState = rememberPagerState(
+        initialPage = selectedIdx,
+        pageCount = { statuses.size },
+    )
     var currentHeroHeightPx by remember { mutableFloatStateOf(0f) }
 
     fun computeRawHeroOffset(grid: LazyGridState): Float =
@@ -138,14 +154,11 @@ fun AssetsScreen(
             -(currentHeroHeightPx.coerceAtLeast(1f) + 64f)
         }
 
-    LaunchedEffect(state.selectedStatusFilter) {
-        val targetRaw = computeRawHeroOffset(activeGridState)
-        val delta = lastRenderedHeroOffset - targetRaw
-        if (kotlin.math.abs(delta) > 0.5f) {
-            heroSwitchOffset.snapTo(delta)
-            heroSwitchOffset.animateTo(
-                targetValue = 0f,
-                animationSpec = EverthingMotion.spatialSpring(isVintage = palette.isVintage),
+    LaunchedEffect(selectedIdx, palette.isVintage) {
+        if (pagerState.currentPage != selectedIdx) {
+            pagerState.animateScrollToPage(
+                page = selectedIdx,
+                animationSpec = EverthingMotion.pageSpring(isVintage = palette.isVintage),
             )
         }
     }
@@ -155,10 +168,18 @@ fun AssetsScreen(
             .fillMaxSize()
             .vintagePaperBackground(),
         heroTranslationYPx = {
-            val raw = computeRawHeroOffset(activeGridState)
-            val effective = (raw + heroSwitchOffset.value).coerceAtMost(0f)
-            lastRenderedHeroOffset = effective
-            effective
+            val current = pagerState.currentPage.coerceIn(0, statuses.lastIndex)
+            val fraction = pagerState.currentPageOffsetFraction
+            val baseOffset = computeRawHeroOffset(gridStateFor(statuses[current]))
+            if (kotlin.math.abs(fraction) < 0.001f) {
+                baseOffset.coerceAtMost(0f)
+            } else {
+                val neighborIdx = (if (fraction > 0f) current + 1 else current - 1)
+                    .coerceIn(0, statuses.lastIndex)
+                val neighborOffset = computeRawHeroOffset(gridStateFor(statuses[neighborIdx]))
+                val t = kotlin.math.abs(fraction).coerceIn(0f, 1f)
+                (baseOffset + (neighborOffset - baseOffset) * t).coerceAtMost(0f)
+            }
         },
         hero = {
             Column(
@@ -174,6 +195,7 @@ fun AssetsScreen(
                         .padding(top = 12.dp),
                     cornerRadius = EverthingDimens.HeroCardRadius,
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                    role = IosCardRole.HERO,
                 ) {
                     Row(
                         modifier = Modifier
@@ -182,12 +204,45 @@ fun AssetsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "日均成本",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.textSecondary,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                text = "在役合计日成本",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (state.settings.dailyCostTierFilterEnabled && state.assetSummary.excludedNewActiveCount > 0) {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(palette.secondaryContainer.copy(alpha = 0.72f))
+                                        .clickable { showTierRuleSheet = true }
+                                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                ) {
+                                    Text(
+                                        text = "不含${state.assetSummary.excludedNewActiveCount}件新购",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = palette.textSecondary,
+                                        maxLines = 1,
+                                    )
+                                    Icon(
+                                        imageVector = IosIcons.Info,
+                                        contentDescription = "查看新购阶梯过滤说明",
+                                        tint = palette.textSecondary,
+                                        modifier = Modifier.size(12.dp),
+                                    )
+                                }
+                            }
+                        }
                         val actionBtnSize = if (palette.isVintage) 34.dp else 36.dp
                         val vintageCircleBorder = if (palette.isVintage) {
                             Modifier.border(0.8.dp, palette.frameBorderOuter, CircleShape)
@@ -196,19 +251,26 @@ fun AssetsScreen(
                         }
                         Box(
                             modifier = Modifier
-                                .size(actionBtnSize)
+                                .size(44.dp)
                                 .clip(CircleShape)
-                                .background(palette.card)
-                                .then(vintageCircleBorder)
                                 .clickable(onClick = onOpenSearch),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Icon(
-                                imageVector = IosIcons.Search,
-                                contentDescription = "搜索",
-                                tint = palette.textSecondary,
-                                modifier = Modifier.size(17.dp),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(actionBtnSize)
+                                    .clip(CircleShape)
+                                    .background(palette.card)
+                                    .then(vintageCircleBorder),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = IosIcons.Search,
+                                    contentDescription = "搜索与筛选",
+                                    tint = palette.textSecondary,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.size(2.dp))
@@ -282,26 +344,29 @@ fun AssetsScreen(
             }
         },
     ) { heroHeight ->
-        AnimatedContent(
-            targetState = state.selectedStatusFilter,
-            transitionSpec = {
-                val fromIdx = statuses.indexOf(initialState).coerceAtLeast(0)
-                val toIdx = statuses.indexOf(targetState).coerceAtLeast(0)
-                EverthingMotion.filterContentTransition(
-                    forward = toIdx >= fromIdx,
-                    isVintage = palette.isVintage,
-                )
-            },
+        HorizontalPager(
+            state = pagerState,
+            beyondViewportPageCount = 1,
+            pageSpacing = 16.dp,
+            userScrollEnabled = false,
             modifier = Modifier.fillMaxSize(),
-            label = "assetsFilterTransition",
-        ) { targetFilter ->
-            // Compute list per targetFilter so outgoing page keeps its own items during exit
+        ) { pageIdx ->
+            val targetFilter = statuses[pageIdx]
             val itemsForFilter = remember(targetFilter, state.allItems) {
-                state.allItems
-                    .filter { detail -> targetFilter == null || detail.status == targetFilter }
-                    .sortedByDescending {
-                        it.breakdown.unitCostCents ?: it.breakdown.netCostCents.toDouble()
-                    }
+                CostCalculator.sortItemsByUnitCost(
+                    items = state.allItems.filter { detail -> targetFilter == null || detail.status == targetFilter },
+                    descending = true,
+                )
+            }
+            val buckets = remember(itemsForFilter) {
+                val byDay = itemsForFilter.filter { it.calcMode == CalcMode.BY_DAY }
+                val byCountUsed = itemsForFilter.filter { it.calcMode == CalcMode.BY_COUNT && it.breakdown.unitCostCents != null }
+                val byCountUnused = itemsForFilter.filter { it.calcMode == CalcMode.BY_COUNT && it.breakdown.unitCostCents == null }
+                buildList {
+                    if (byDay.isNotEmpty()) add(Triple("bucket_day", "按天计费", byDay))
+                    if (byCountUsed.isNotEmpty()) add(Triple("bucket_count", "按次计费", byCountUsed))
+                    if (byCountUnused.isNotEmpty()) add(Triple("bucket_unused", "尚未使用", byCountUnused))
+                }
             }
             val filterGridState = gridStateFor(targetFilter)
 
@@ -338,19 +403,31 @@ fun AssetsScreen(
                         )
                     }
                 } else {
-                    items(itemsForFilter, key = { it.item.id }) { detail ->
-                        AssetSquareCard(
-                            detail = detail,
-                            imageFile = resolveImage(detail.item.imagePath),
-                            hasAttentionAlert = detail.item.id in state.attentionItemIds,
-                            onClick = { onItemClick(detail) },
-                            onQuickCheckIn = { onQuickCheckIn(detail) },
-                            modifier = Modifier.animateItem(
-                                fadeInSpec = EverthingMotion.gridFadeInTween(isVintage = palette.isVintage),
-                                fadeOutSpec = EverthingMotion.gridFadeOutTween(isVintage = palette.isVintage),
-                                placementSpec = EverthingMotion.gridPlacementSpring(isVintage = palette.isVintage),
-                            ),
-                        )
+                    val showGroupHeaders = buckets.size > 1
+                    buckets.forEachIndexed { bucketIdx, (bucketKey, bucketLabel, bucketItems) ->
+                        if (showGroupHeaders) {
+                            item(key = bucketKey, span = { GridItemSpan(maxLineSpan) }) {
+                                AssetBillingGroupHeader(
+                                    title = bucketLabel,
+                                    count = bucketItems.size,
+                                    topPadding = if (bucketIdx == 0) 2.dp else 8.dp,
+                                )
+                            }
+                        }
+                        items(bucketItems, key = { it.item.id }) { detail ->
+                            AssetSquareCard(
+                                detail = detail,
+                                imageFile = resolveImage(detail.item.imagePath),
+                                hasAttentionAlert = detail.item.id in state.attentionItemIds,
+                                onClick = { onItemClick(detail) },
+                                onQuickCheckIn = { onQuickCheckIn(detail) },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = EverthingMotion.gridFadeInTween(isVintage = palette.isVintage),
+                                    fadeOutSpec = EverthingMotion.gridFadeOutTween(isVintage = palette.isVintage),
+                                    placementSpec = EverthingMotion.gridPlacementSpring(isVintage = palette.isVintage),
+                                ),
+                            )
+                        }
                     }
                 }
             }
@@ -366,6 +443,12 @@ fun AssetsScreen(
                 onItemClick(detail)
             },
             onDismiss = { showAttentionSheet = false },
+        )
+    }
+
+    if (showTierRuleSheet) {
+        DailyCostTierRuleSheet(
+            onDismiss = { showTierRuleSheet = false },
         )
     }
 }
@@ -468,6 +551,37 @@ private fun AttentionItemsSheet(
 }
 
 @Composable
+internal fun AssetBillingGroupHeader(
+    title: String,
+    count: Int,
+    topPadding: Dp = 4.dp,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalEverthingPalette.current
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = topPadding, bottom = 2.dp, start = 2.dp, end = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "$title · $count",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = palette.textSecondary,
+            style = TextStyle(fontFeatureSettings = "tnum"),
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(0.5.dp)
+                .background(palette.hairline),
+        )
+    }
+}
+
+@Composable
 internal fun AssetSquareCard(
     detail: ItemWithDetails,
     imageFile: File?,
@@ -490,24 +604,34 @@ internal fun AssetSquareCard(
     }
     val isArchived = detail.status != ItemStatus.ACTIVE
     val alpha = if (isArchived) 0.72f else 1f
+    val context = LocalContext.current
+    val thumbPx = with(LocalDensity.current) { 96.dp.roundToPx() }
     val model: Any = if (imageFile != null) {
         imageFile
     } else {
         ItemIconCatalog.assetUriFor(detail.item.iconKey)
     }
+    val imageRequest = remember(model, thumbPx) {
+        ImageRequest.Builder(context)
+            .data(model)
+            .size(thumbPx, thumbPx)
+            .crossfade(false)
+            .build()
+    }
 
     IosCard(
-        modifier = modifier.aspectRatio(0.92f),
+        modifier = modifier.aspectRatio(0.83f),
         cornerRadius = EverthingDimens.ItemCardRadius,
         contentPadding = PaddingValues(0.dp),
+        role = IosCardRole.ITEM,
         onClick = onClick,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Top-left progress anchor (always preserves service days/use count, plus compact status & alert dot)
+            // Top-left progress anchor (service days/use count + alert dot)
             Row(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(start = 12.dp, top = 11.dp, end = 44.dp),
+                    .padding(start = 12.dp, top = 11.dp, end = 48.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -523,9 +647,9 @@ internal fun AssetSquareCard(
                         ) { count ->
                             Text(
                                 text = "${count}次",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Normal,
-                                color = palette.textTertiary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.textSecondary,
                                 style = TextStyle(fontFeatureSettings = "tnum"),
                             )
                         }
@@ -537,9 +661,9 @@ internal fun AssetSquareCard(
                             } else {
                                 "${detail.breakdown.serviceDays}天"
                             },
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Normal,
-                            color = palette.textTertiary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary,
                             style = TextStyle(fontFeatureSettings = "tnum"),
                         )
                     }
@@ -554,12 +678,12 @@ internal fun AssetSquareCard(
                 }
             }
 
-            // Unclipped 40dp top-right check-in button for active BY_COUNT items
+            // Top-right +1 quick check-in button for active BY_COUNT items, or compact status badge for archived items
             if (detail.calcMode == CalcMode.BY_COUNT && detail.status == ItemStatus.ACTIVE) {
                 MicroCheckInButton(
                     onClick = onQuickCheckIn,
                     buttonSize = 26.dp,
-                    touchSize = 40.dp,
+                    touchSize = 44.dp,
                     iconSize = 15.dp,
                     containerColor = palette.secondaryContainer,
                     iconTint = palette.textPrimary,
@@ -567,16 +691,28 @@ internal fun AssetSquareCard(
                         .align(Alignment.TopEnd)
                         .padding(top = 2.dp, end = 2.dp),
                 )
+            } else if (isArchived) {
+                val statusLabel = if (detail.status == ItemStatus.SOLD) "已售" else "退役"
+                val statusFg = if (detail.status == ItemStatus.SOLD) palette.green else palette.textSecondary
+                val statusBg = if (detail.status == ItemStatus.SOLD) palette.greenTint else palette.secondaryContainer
+                StatusPillBadge(
+                    text = statusLabel,
+                    textColor = statusFg,
+                    backgroundColor = statusBg,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 9.dp, end = 10.dp),
+                )
             }
 
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 12.dp, end = 12.dp, top = 26.dp, bottom = 14.dp)
+                    .padding(start = 12.dp, end = 12.dp, top = 28.dp, bottom = 12.dp)
                     .semantics(mergeDescendants = true) {},
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                // Visual stage: uniform 68dp square for real photos (cropped + subtle border) and transparent icons (fit)
+                // Visual stage: adapts to available height up to 96dp so photos & icons stand out cleanly
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -587,13 +723,14 @@ internal fun AssetSquareCard(
                     if (isRealPhoto) {
                         Box(
                             modifier = Modifier
-                                .size(68.dp)
+                                .sizeIn(maxWidth = 96.dp, maxHeight = 96.dp)
+                                .aspectRatio(1f, matchHeightConstraintsFirst = true)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(palette.secondaryContainer.copy(alpha = 0.5f))
                                 .border(0.5.dp, palette.hairline, RoundedCornerShape(16.dp)),
                         ) {
                             AsyncImage(
-                                model = model,
+                                model = imageRequest,
                                 contentDescription = null,
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop,
@@ -601,28 +738,38 @@ internal fun AssetSquareCard(
                         }
                     } else {
                         AsyncImage(
-                            model = model,
+                            model = imageRequest,
                             contentDescription = null,
                             modifier = Modifier
-                                .sizeIn(maxWidth = 68.dp, maxHeight = 68.dp)
-                                .fillMaxSize(),
+                                .sizeIn(maxWidth = 96.dp, maxHeight = 96.dp)
+                                .aspectRatio(1f, matchHeightConstraintsFirst = true),
                             contentScale = ContentScale.Fit,
                         )
                     }
                 }
 
-                Spacer(Modifier.size(6.dp))
+                Spacer(Modifier.height(6.dp))
 
-                Text(
-                    text = detail.item.name,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.textPrimary.copy(alpha = alpha),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 36.dp),
+                    contentAlignment = Alignment.BottomCenter,
+                ) {
+                    Text(
+                        text = detail.item.name,
+                        fontSize = 14.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textPrimary.copy(alpha = alpha),
+                        textAlign = TextAlign.Center,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
 
-                Spacer(Modifier.size(5.dp))
+                Spacer(Modifier.height(5.dp))
 
                 when (detail.calcMode) {
                     CalcMode.BY_DAY -> {
@@ -675,23 +822,32 @@ private fun VintageAssetStampCard(
     val palette = LocalEverthingPalette.current
     val isArchived = detail.status != ItemStatus.ACTIVE
     val contentAlpha = if (isArchived) 0.72f else 1f
+    val context = LocalContext.current
+    val thumbPx = with(LocalDensity.current) { 96.dp.roundToPx() }
     val model: Any = if (imageFile != null) {
         imageFile
     } else {
         ItemIconCatalog.assetUriFor(detail.item.iconKey)
     }
+    val imageRequest = remember(model, thumbPx) {
+        ImageRequest.Builder(context)
+            .data(model)
+            .size(thumbPx, thumbPx)
+            .crossfade(false)
+            .build()
+    }
     val bands = palette.stampBandColors
     val ticketColor = if (isArchived) {
-        if (palette.isDark) Color(0xFF4A4641) else Color(0xFF78736B)
+        if (palette.isDark) Color(0xFF4A4641) else Color(0xFF6D6860)
     } else {
         bands[((detail.item.id.toInt() and 0x7FFFFFFF) % bands.size)]
     }
     val ticketTextColor = Color(0xFFFCFBF7)
     // Soft aged-sepia letterpress ink for borders & circular postmark
     val pressInkColor = if (palette.isDark) {
-        Color(0xFFCBB89E).copy(alpha = if (isArchived) 0.55f else 0.74f)
+        Color(0xFFD5C3AA).copy(alpha = if (isArchived) 0.64f else 0.86f)
     } else {
-        Color(0xFF7D6955).copy(alpha = if (isArchived) 0.56f else 0.76f)
+        Color(0xFF7D6955).copy(alpha = if (isArchived) 0.58f else 0.78f)
     }
     val interactionSource = remember { MutableInteractionSource() }
     val progressText = if (detail.calcMode == CalcMode.BY_COUNT) {
@@ -702,7 +858,7 @@ private fun VintageAssetStampCard(
 
     Box(
         modifier = modifier
-            .aspectRatio(0.83f)
+            .aspectRatio(0.78f)
             .iosPressScale(interactionSource, pressedScale = 0.975f)
             .vintageStampPaperSurface(
                 paperColor = palette.card,
@@ -740,12 +896,12 @@ private fun VintageAssetStampCard(
                 .padding(start = 7.dp, top = 6.dp),
         )
 
-        // Top-right +1 quick check-in button for active BY_COUNT items
+        // Top-right +1 quick check-in button for active BY_COUNT items, or subtle archival stamp tag for archived items
         if (detail.calcMode == CalcMode.BY_COUNT && detail.status == ItemStatus.ACTIVE) {
             MicroCheckInButton(
                 onClick = onQuickCheckIn,
                 buttonSize = 24.dp,
-                touchSize = 36.dp,
+                touchSize = 42.dp,
                 iconSize = 13.dp,
                 containerColor = palette.card,
                 iconTint = ticketColor,
@@ -753,15 +909,38 @@ private fun VintageAssetStampCard(
                 borderWidth = 0.9.dp,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = 6.dp, end = 6.dp),
+                    .padding(top = 4.dp, end = 4.dp),
             )
+        } else if (isArchived) {
+            val statusLabel = if (detail.status == ItemStatus.SOLD) "已售" else "退役"
+            val tagInk = if (detail.status == ItemStatus.SOLD) palette.green else palette.textSecondary
+            val tagShape = RoundedCornerShape(4.dp)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 15.dp, end = 15.dp)
+                    .clip(tagShape)
+                    .background(palette.card.copy(alpha = 0.92f))
+                    .border(0.75.dp, tagInk.copy(alpha = 0.55f), tagShape)
+                    .padding(horizontal = 5.dp, vertical = 1.5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = statusLabel,
+                    fontSize = 9.5.sp,
+                    lineHeight = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = tagInk,
+                    maxLines = 1,
+                )
+            }
         }
 
         // Clean paper middle stage (no background clutter) + name + bottom straddling serrated ticket
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 14.dp, end = 14.dp, top = 38.dp, bottom = 9.dp)
+                .padding(start = 14.dp, end = 14.dp, top = 34.dp, bottom = 9.dp)
                 .semantics(mergeDescendants = true) {},
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -776,13 +955,14 @@ private fun VintageAssetStampCard(
                 if (isRealPhoto) {
                     Box(
                         modifier = Modifier
-                            .size(78.dp)
+                            .sizeIn(maxWidth = 96.dp, maxHeight = 96.dp)
+                            .aspectRatio(1f, matchHeightConstraintsFirst = true)
                             .clip(RoundedCornerShape(11.dp))
                             .background(palette.secondaryContainer.copy(alpha = 0.4f))
                             .border(0.6.dp, palette.hairline, RoundedCornerShape(11.dp)),
                     ) {
                         AsyncImage(
-                            model = model,
+                            model = imageRequest,
                             contentDescription = null,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop,
@@ -791,11 +971,11 @@ private fun VintageAssetStampCard(
                     }
                 } else {
                     AsyncImage(
-                        model = model,
+                        model = imageRequest,
                         contentDescription = null,
                         modifier = Modifier
-                            .sizeIn(maxWidth = 82.dp, maxHeight = 82.dp)
-                            .fillMaxSize(),
+                            .sizeIn(maxWidth = 96.dp, maxHeight = 96.dp)
+                            .aspectRatio(1f, matchHeightConstraintsFirst = true),
                         contentScale = ContentScale.Fit,
                         colorFilter = vintageFilter,
                     )
@@ -804,23 +984,33 @@ private fun VintageAssetStampCard(
 
             Spacer(Modifier.height(4.dp))
 
-            Text(
-                text = detail.item.name,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = palette.textPrimary.copy(alpha = contentAlpha),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 35.dp),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Text(
+                    text = detail.item.name,
+                    fontSize = 13.5.sp,
+                    lineHeight = 17.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary.copy(alpha = contentAlpha),
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
 
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(5.dp))
 
             // Centered serrated vintage ticket plaque straddling the bottom double border
             VintageTicketPriceRibbon(
                 ticketColor = ticketColor,
                 modifier = Modifier
-                    .fillMaxWidth(0.76f)
-                    .height(26.dp),
+                    .fillMaxWidth(0.78f)
+                    .heightIn(min = 26.dp),
             ) {
                 when (detail.calcMode) {
                     CalcMode.BY_DAY -> {

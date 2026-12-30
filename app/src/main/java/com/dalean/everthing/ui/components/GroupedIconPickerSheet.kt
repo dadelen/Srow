@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -270,10 +271,20 @@ fun GroupedIconPickerSheet(
                     ) {
                         itemsIndexed(allGroups) { idx, group ->
                             val selected = idx == selectedGroupIdx
+                            val chipBg = if (selected) {
+                                if (palette.isVintage) palette.stampAccent else palette.accent
+                            } else {
+                                palette.secondaryContainer
+                            }
+                            val chipFg = if (selected) {
+                                if (palette.isVintage) Color(0xFFFCFBF7) else palette.onAccent
+                            } else {
+                                palette.textSecondary
+                            }
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (selected) palette.accent else palette.secondaryContainer)
+                                    .background(chipBg)
                                     .clickable { selectedGroupIdx = idx }
                                     .padding(horizontal = 13.dp, vertical = 7.dp),
                             ) {
@@ -281,7 +292,7 @@ fun GroupedIconPickerSheet(
                                     text = group.name,
                                     fontSize = 13.sp,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (selected) palette.onAccent else palette.textSecondary,
+                                    color = chipFg,
                                 )
                             }
                         }
@@ -337,7 +348,7 @@ fun GroupedIconPickerSheet(
                                     if (isSelected) {
                                         Modifier.border(
                                             1.5.dp,
-                                            palette.accent,
+                                            if (palette.isVintage) palette.stampAccent else palette.accent,
                                             RoundedCornerShape(16.dp),
                                         )
                                     } else {

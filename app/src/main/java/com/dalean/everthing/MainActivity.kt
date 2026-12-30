@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.systemGestures
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -51,6 +52,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -74,11 +76,14 @@ import com.dalean.everthing.data.model.ItemEntity
 import com.dalean.everthing.data.model.ItemWithDetails
 import com.dalean.everthing.data.model.ThemeMode
 import com.dalean.everthing.data.model.WishlistItemEntity
+import com.dalean.everthing.data.storage.BackupImportMode
+import com.dalean.everthing.data.storage.BackupPayload
 import com.dalean.everthing.domain.CostCalculator
 import com.dalean.everthing.domain.LineageCalculator
 import com.dalean.everthing.reminder.ReminderNotifier
 import com.dalean.everthing.ui.MainViewModel
 import com.dalean.everthing.ui.components.AppearanceTransitionHost
+import com.dalean.everthing.ui.components.BackupImportModeSheet
 import com.dalean.everthing.ui.components.Haptics
 import com.dalean.everthing.ui.components.IosConfirmSheet
 import com.dalean.everthing.ui.components.IosToastHost
@@ -290,6 +295,7 @@ private fun EverthingAppRoot(
     val layers = remember { mutableStateListOf<OverlayLayerState>() }
     var predictiveBackProgress by remember { mutableFloatStateOf(0f) }
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingImportPreview by remember { mutableStateOf<BackupPayload?>(null) }
 
     // Persistent tab scroll & expansion states (preserved across tab switches)
     val assetsGridState = rememberLazyGridState()
@@ -350,10 +356,14 @@ private fun EverthingAppRoot(
             EverthingMotion.pageSpring(isVintage = palette.isVintage, visibilityThreshold = 0.001f)
         }
         scope.launch {
-            layer.anim.animateTo(
-                targetValue = 1f,
-                animationSpec = spec,
-            )
+            // Wait one vsync so first-frame composition & layout finish offscreen before starting spring
+            withFrameNanos { }
+            if (!layer.isExiting) {
+                layer.anim.animateTo(
+                    targetValue = 1f,
+                    animationSpec = spec,
+                )
+            }
         }
     }
 
@@ -450,12 +460,23 @@ private fun EverthingAppRoot(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri != null) {
-            pendingImportUri = uri
+            viewModel.inspectBackup(uri) { inspectRes ->
+                inspectRes.onSuccess { payload ->
+                    pendingImportPreview = payload
+                    pendingImportUri = uri
+                }.onFailure { err ->
+                    scope.launch {
+                        snackbarHostState.showIosToast("无法读取备份：${err.message}", ToastTone.ERROR)
+                    }
+                }
+            }
         }
     }
 
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val listBottomPadding = EverthingDimens.DockHeight + navBarBottom + 30.dp
+    val gestureBottom = WindowInsets.systemGestures.asPaddingValues().calculateBottomPadding()
+    val dockBottomClearance = maxOf(navBarBottom + 14.dp, gestureBottom + 6.dp)
+    val listBottomPadding = EverthingDimens.DockHeight + dockBottomClearance + 18.dp
     val modalTopShape = remember { RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp) }
     val backCardShape = remember { RoundedCornerShape(18.dp) }
 
@@ -539,7 +560,7 @@ private fun EverthingAppRoot(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(palette.background)
-                    .layerBackdrop(backdrop)
+                    .then(if (!palette.isVintage) Modifier.layerBackdrop(backdrop) else Modifier)
             ) {
                 AnimatedContent(
                     targetState = selectedTab,
@@ -651,7 +672,7 @@ private fun EverthingAppRoot(
                                     snackbarHostState.currentSnackbarData?.dismiss()
                                     snackbarHostState.showIosToast(
                                         "已解毒，省下 ¥${CostCalculator.formatYuan(entry.wishlist.estimatedPrice)}",
-                                        ToastTone.INFO,
+                                        ToastTone.SUCCESS,
                                     )
                                 }
                             },
@@ -975,7 +996,7 @@ private fun EverthingAppRoot(
                                             snackbarHostState.currentSnackbarData?.dismiss()
                                             snackbarHostState.showIosToast(
                                                 "已解毒，省下 ¥${CostCalculator.formatYuan(entry.wishlist.estimatedPrice)}",
-                                                ToastTone.INFO,
+                                                ToastTone.SUCCESS,
                                             )
                                         }
                                     },
@@ -1216,22 +1237,39 @@ private fun EverthingAppRoot(
     }
 
     pendingImportUri?.let { uri ->
-        IosConfirmSheet(
-            title = "导入备份将覆盖当前本地数据",
-            confirmText = "覆盖导入",
-            isDestructive = true,
-            onConfirm = {
-                viewModel.importBackup(uri) { result ->
-                    scope.launch {
-                        result.onSuccess { count ->
-                            snackbarHostState.showIosToast("已恢复 $count 条记录", ToastTone.SUCCESS)
-                        }.onFailure {
-                            snackbarHostState.showIosToast("导入失败：${it.message}", ToastTone.ERROR)
+        val preview = pendingImportPreview
+        val summaryText = preview?.let {
+            "备份包含 ${it.items.size} 件物品、${it.wishlistItems.size} 个心愿"
+        }
+        fun performImport(mode: BackupImportMode) {
+            viewModel.importBackup(uri, mode) { result ->
+                scope.launch {
+                    result.onSuccess { summary ->
+                        val msg = if (summary.mode == BackupImportMode.MERGE) {
+                            val skippedNote = if (summary.skippedDuplicates > 0) {
+                                "（跳过 ${summary.skippedDuplicates} 条重复）"
+                            } else {
+                                ""
+                            }
+                            "已合并 ${summary.importedItems} 件物品、${summary.importedWishlist} 个心愿$skippedNote"
+                        } else {
+                            "已覆盖恢复 ${summary.importedItems} 件物品、${summary.importedWishlist} 个心愿"
                         }
+                        snackbarHostState.showIosToast(msg, ToastTone.SUCCESS)
+                    }.onFailure {
+                        snackbarHostState.showIosToast("导入失败：${it.message}", ToastTone.ERROR)
                     }
                 }
+            }
+        }
+        BackupImportModeSheet(
+            summaryText = summaryText,
+            onSelectMerge = { performImport(BackupImportMode.MERGE) },
+            onSelectOverwrite = { performImport(BackupImportMode.OVERWRITE) },
+            onDismiss = {
+                pendingImportUri = null
+                pendingImportPreview = null
             },
-            onDismiss = { pendingImportUri = null },
         )
     }
 }

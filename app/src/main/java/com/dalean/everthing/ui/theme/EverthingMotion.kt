@@ -149,9 +149,7 @@ object EverthingMotion {
             initialContentExit = exitSlide + fadeOut(
                 tween(durationMillis = 220, easing = FastOut),
             ),
-            sizeTransform = SizeTransform(clip = true) { _, _ ->
-                spatialSpring(isVintage = isVintage, visibilityThreshold = IntSize.VisibilityThreshold)
-            },
+            sizeTransform = null,
         )
     }
 
@@ -172,13 +170,12 @@ object EverthingMotion {
         isVintage: Boolean = false,
     ): ContentTransform {
         val enterDuration = if (isVintage) 300 else 330
-        val exitDuration = if (isVintage) 150 else 170
+        val exitDuration = if (isVintage) 220 else 240
         val slideEnterSpec = tween<IntOffset>(durationMillis = enterDuration, easing = PageEase)
         val slideExitSpec = tween<IntOffset>(durationMillis = exitDuration, easing = FastOut)
         val fadeEnterSpec = tween<Float>(
-            durationMillis = enterDuration - 40,
-            delayMillis = 35,
-            easing = FastOut,
+            durationMillis = enterDuration,
+            easing = PageEase,
         )
         val fadeExitSpec = tween<Float>(durationMillis = exitDuration, easing = FastOut)
         val scaleEnterSpec = tween<Float>(durationMillis = enterDuration, easing = PageEase)

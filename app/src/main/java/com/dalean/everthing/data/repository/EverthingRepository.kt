@@ -13,6 +13,8 @@ import com.dalean.everthing.data.model.MaintenanceRecordEntity
 import com.dalean.everthing.data.model.UsageLogEntity
 import com.dalean.everthing.data.model.WishlistItemEntity
 import com.dalean.everthing.data.model.WishlistStatus
+import com.dalean.everthing.data.storage.BackupImportMode
+import com.dalean.everthing.data.storage.BackupImportSummary
 import com.dalean.everthing.data.storage.BackupManager
 import com.dalean.everthing.data.storage.BackupPayload
 import com.dalean.everthing.data.storage.ImageStorage
@@ -328,12 +330,19 @@ class EverthingRepository(
 
     suspend fun exportBackup(uri: Uri): Result<Unit> = backupManager.exportToZip(uri)
 
-    suspend fun importBackup(uri: Uri): Result<BackupPayload> {
-        val res = backupManager.importFromZip(uri)
+    suspend fun inspectBackup(uri: Uri): Result<BackupPayload> = backupManager.inspectZip(uri)
+
+    suspend fun importBackup(
+        uri: Uri,
+        mode: BackupImportMode = BackupImportMode.MERGE,
+    ): Result<BackupImportSummary> {
+        val res = backupManager.importFromZip(uri, mode)
         if (res.isSuccess) {
             mergeMissingDefaultCategories()
             backfillMissingSubcategories()
-            ReminderNotifier.clearSentHistory(context)
+            if (mode == BackupImportMode.OVERWRITE) {
+                ReminderNotifier.clearSentHistory(context)
+            }
             WidgetUpdater.refreshAllAsync(context)
         }
         return res

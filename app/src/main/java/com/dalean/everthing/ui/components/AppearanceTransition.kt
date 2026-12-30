@@ -57,6 +57,7 @@ fun AppearanceTransitionHost(
     val scope = rememberCoroutineScope()
 
     var overlayBitmap by remember { mutableStateOf<ImageBitmap?>(null) }
+    var capturingSnapshot by remember { mutableStateOf(false) }
     val progress = remember { Animatable(0f) }
     var transitionJob by remember { mutableStateOf<Job?>(null) }
 
@@ -64,7 +65,16 @@ fun AppearanceTransitionHost(
         controller.onTrigger = { applyChange ->
             transitionJob?.cancel()
             transitionJob = scope.launch {
-                val captured = runCatching { captureLayer.toImageBitmap() }.getOrNull()
+                val captured = try {
+                    capturingSnapshot = true
+                    // First frame enters the vsync where drawWithContent records captureLayer;
+                    // second frame resumes strictly after that draw pass completes.
+                    withFrameNanos { }
+                    withFrameNanos { }
+                    runCatching { captureLayer.toImageBitmap() }.getOrNull()
+                } finally {
+                    capturingSnapshot = false
+                }
                 if (captured == null) {
                     overlayBitmap = null
                     applyChange()
@@ -92,6 +102,7 @@ fun AppearanceTransitionHost(
         }
         onDispose {
             transitionJob?.cancel()
+            capturingSnapshot = false
             controller.onTrigger = null
         }
     }
@@ -110,10 +121,14 @@ fun AppearanceTransitionHost(
                         }
                     }
                     .drawWithContent {
-                        captureLayer.record {
-                            this@drawWithContent.drawContent()
+                        if (capturingSnapshot) {
+                            captureLayer.record {
+                                this@drawWithContent.drawContent()
+                            }
+                            drawLayer(captureLayer)
+                        } else {
+                            drawContent()
                         }
-                        drawLayer(captureLayer)
                     },
             ) {
                 content()
@@ -121,15 +136,19 @@ fun AppearanceTransitionHost(
 
             val bmp = overlayBitmap
             if (bmp != null) {
-                val p = progress.value
-                Canvas(modifier = Modifier.fillMaxSize()) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = (1f - progress.value).coerceIn(0f, 1f)
+                        },
+                ) {
                     drawImage(
                         image = bmp,
                         dstSize = IntSize(
                             width = size.width.roundToInt().coerceAtLeast(1),
                             height = size.height.roundToInt().coerceAtLeast(1),
                         ),
-                        alpha = (1f - p).coerceIn(0f, 1f),
                     )
                 }
             }

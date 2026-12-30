@@ -125,6 +125,7 @@ object CostCalculator {
         var activeCount = 0
         var soldCount = 0
         var retiredCount = 0
+        var excludedNewActiveCount = 0
 
         for (detail in items) {
             totalPurchase += detail.item.purchasePrice
@@ -134,6 +135,8 @@ object CostCalculator {
                     activeCount++
                     if (!filterNewItemsByTier || detail.breakdown.serviceDays >= minSummaryBufferDays(detail.item.purchasePrice)) {
                         activeDailySum += detail.breakdown.dailyCostCents
+                    } else {
+                        excludedNewActiveCount++
                     }
                     activeNetCost += detail.breakdown.netCostCents
                 }
@@ -157,6 +160,7 @@ object CostCalculator {
             totalMaintenanceCents = totalMaintenance,
             totalResaleCents = totalResale,
             activeNetCostCents = activeNetCost,
+            excludedNewActiveCount = excludedNewActiveCount,
         )
     }
 
@@ -281,6 +285,39 @@ object CostCalculator {
     fun formatEpochDay(epochDay: Long): String {
         return LocalDate.ofEpochDay(epochDay).format(dateFormatter)
     }
+
+    /**
+     * Unified unit-cost sorting that avoids comparing incompatible units or mixing unused BY_COUNT
+     * net cost with daily/per-use unit costs:
+     * - Bucket 0: BY_DAY items (sorted by daily cost)
+     * - Bucket 1: BY_COUNT items with useCount > 0 (sorted by per-use cost)
+     * - Bucket 2: BY_COUNT items with useCount == 0 (always sunk to the bottom)
+     */
+    fun sortItemsByUnitCost(
+        items: List<ItemWithDetails>,
+        descending: Boolean = true,
+    ): List<ItemWithDetails> = items.sortedWith(
+        Comparator { a, b ->
+            fun bucket(d: ItemWithDetails): Int = when {
+                d.calcMode == CalcMode.BY_DAY -> 0
+                d.breakdown.unitCostCents != null -> 1
+                else -> 2
+            }
+            val ba = bucket(a)
+            val bb = bucket(b)
+            if (ba != bb) return@Comparator ba.compareTo(bb)
+            if (ba == 2) {
+                val priceCmp = b.item.purchasePrice.compareTo(a.item.purchasePrice)
+                if (priceCmp != 0) return@Comparator priceCmp
+                return@Comparator b.item.id.compareTo(a.item.id)
+            }
+            val ca = a.breakdown.unitCostCents ?: 0.0
+            val cb = b.breakdown.unitCostCents ?: 0.0
+            val costCmp = if (descending) cb.compareTo(ca) else ca.compareTo(cb)
+            if (costCmp != 0) return@Comparator costCmp
+            b.item.id.compareTo(a.item.id)
+        }
+    )
 
     /**
      * Composite "Best Value" score so long-lasting high-value items and frequently used

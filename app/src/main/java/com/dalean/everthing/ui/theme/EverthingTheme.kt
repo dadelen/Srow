@@ -77,10 +77,10 @@ private val DefaultStampBands = listOf(
 )
 
 private val DarkStampBands = listOf(
-    Color(0xFF556A78),
-    Color(0xFF9A605A),
-    Color(0xFF587568),
-    Color(0xFF78686A),
+    Color(0xFF495F6D), // Deep Prussian Slate Blue (>= 5.8:1 with cream)
+    Color(0xFF864E48), // Deep Terracotta Ink Red (>= 6.0:1 with cream)
+    Color(0xFF476356), // Deep Sage Pine Green (>= 6.4:1 with cream)
+    Color(0xFF635456), // Deep Vintage Taupe Plum (>= 6.8:1 with cream)
 )
 
 private val LightPalette = EverthingPalette(
@@ -91,17 +91,17 @@ private val LightPalette = EverthingPalette(
     secondaryContainer = Color(0xFFE5E5EA),
     hairline = Color(0x14000000),
     textPrimary = Color(0xFF1C1C1E),
-    textSecondary = Color(0xFF6E6E73),
-    textTertiary = Color(0xFF9A9AA0),
+    textSecondary = Color(0xFF5C5C62),
+    textTertiary = Color(0xFF6E6E73),
     accent = Color(0xFF1C1C1E),
     onAccent = Color(0xFFFFFFFF),
-    signal = Color(0xFF007AFF),
+    signal = Color(0xFF0066D6),
     green = Color(0xFF1F7A35),
     greenTint = Color(0x1A1F7A35),
     amber = Color(0xFFB45309),
     amberTint = Color(0x1AB45309),
-    red = Color(0xFFFF3B30),
-    redTint = Color(0x1AFF3B30),
+    red = Color(0xFFCF2A1E),
+    redTint = Color(0x1ACF2A1E),
     glassSurface = Color(0x6EFFFFFF),
     glassBorderTop = Color(0xE6FFFFFF),
     glassBorderBottom = Color(0x4DFFFFFF),
@@ -118,8 +118,8 @@ private val DarkPalette = EverthingPalette(
     secondaryContainer = Color(0xFF2C2C2E),
     hairline = Color(0x1FFFFFFF),
     textPrimary = Color(0xFFFFFFFF),
-    textSecondary = Color(0xFF98989D),
-    textTertiary = Color(0xFF6E6E73),
+    textSecondary = Color(0xFFA6A6AC),
+    textTertiary = Color(0xFF86868C),
     accent = Color(0xFFE5E5EA),
     onAccent = Color(0xFF121214),
     signal = Color(0xFF0A84FF),
@@ -145,8 +145,8 @@ private val VintageStampLightPalette = EverthingPalette(
     secondaryContainer = Color(0xFFEBE7DD),
     hairline = Color(0x1F3D3832),
     textPrimary = Color(0xFF1F1D1A),
-    textSecondary = Color(0xFF635E57),
-    textTertiary = Color(0xFF918B82),
+    textSecondary = Color(0xFF5A554E),
+    textTertiary = Color(0xFF716B62),
     accent = Color(0xFF231F1D),
     onAccent = Color(0xFFFCFBF7),
     signal = Color(0xFF2F4858),
@@ -164,8 +164,8 @@ private val VintageStampLightPalette = EverthingPalette(
     segmentThumb = Color(0xFFFEFEFC),
     frameBorderOuter = Color(0x525C554C),
     frameBorderInner = Color(0x305C554C),
-    stampAccent = Color(0xFF9E2A2B),
-    stampPostmark = Color(0x38575148),
+    stampAccent = Color(0xFF8C534E),
+    stampPostmark = Color(0x42575148),
     stampBandColors = DefaultStampBands,
 )
 
@@ -177,8 +177,8 @@ private val VintageStampDarkPalette = EverthingPalette(
     secondaryContainer = Color(0xFF2E2B27),
     hairline = Color(0x2AE3DDD2),
     textPrimary = Color(0xFFEFECE6),
-    textSecondary = Color(0xFFAEA89E),
-    textTertiary = Color(0xFF7D7870),
+    textSecondary = Color(0xFFB5AFA5),
+    textTertiary = Color(0xFF8E887E),
     accent = Color(0xFFE6E1D8),
     onAccent = Color(0xFF1B1917),
     signal = Color(0xFF6B8DA6),
@@ -186,8 +186,8 @@ private val VintageStampDarkPalette = EverthingPalette(
     greenTint = Color(0x265D9984),
     amber = Color(0xFFD69454),
     amberTint = Color(0x26D69454),
-    red = Color(0xFFC94A4B),
-    redTint = Color(0x26C94A4B),
+    red = Color(0xFFDF6B6B),
+    redTint = Color(0x26DF6B6B),
     glassSurface = Color(0xFF24221F),
     glassBorderTop = Color(0x42D6CFC2),
     glassBorderBottom = Color(0x24D6CFC2),
@@ -196,17 +196,26 @@ private val VintageStampDarkPalette = EverthingPalette(
     segmentThumb = Color(0xFF33302B),
     frameBorderOuter = Color(0x47D6CFC2),
     frameBorderInner = Color(0x29D6CFC2),
-    stampAccent = Color(0xFFC94A4B),
-    stampPostmark = Color(0x38D6CFC2),
+    stampAccent = Color(0xFF864E48),
+    stampPostmark = Color(0x52D6CFC2),
     stampBandColors = DarkStampBands,
 )
 
 val LocalEverthingPalette = staticCompositionLocalOf { LightPalette }
 
+object EverthingSpacing {
+    val Xs = 4.dp
+    val Sm = 8.dp
+    val Md = 12.dp
+    val Lg = 16.dp
+    val Xl = 24.dp
+    val Xxl = 32.dp
+}
+
 object EverthingDimens {
-    val ScreenHorizontalPadding = 16.dp
-    val CardSpacing = 12.dp
-    val SectionSpacing = 14.dp
+    val ScreenHorizontalPadding = EverthingSpacing.Lg
+    val CardSpacing = EverthingSpacing.Md
+    val SectionSpacing = EverthingSpacing.Xl
     val HeroCardRadius = 22.dp
     val ItemCardRadius = 20.dp
     val SheetCardRadius = 18.dp
@@ -243,11 +252,23 @@ val VintageSerifFontFamily: FontFamily = FontFamily(
 )
 
 private fun buildEverthingTypography(fontFamily: FontFamily): Typography = Typography(
+    displaySmall = TextStyle(
+        fontFamily = fontFamily,
+        fontSize = 34.sp,
+        fontWeight = FontWeight.Bold,
+        letterSpacing = (-0.4).sp,
+    ),
     headlineLarge = TextStyle(
         fontFamily = fontFamily,
         fontSize = 30.sp,
         fontWeight = FontWeight.Bold,
         letterSpacing = (-0.3).sp,
+    ),
+    headlineSmall = TextStyle(
+        fontFamily = fontFamily,
+        fontSize = 24.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = (-0.2).sp,
     ),
     titleLarge = TextStyle(
         fontFamily = fontFamily,
@@ -256,6 +277,11 @@ private fun buildEverthingTypography(fontFamily: FontFamily): Typography = Typog
         letterSpacing = (-0.2).sp,
     ),
     titleMedium = TextStyle(
+        fontFamily = fontFamily,
+        fontSize = 17.sp,
+        fontWeight = FontWeight.SemiBold,
+    ),
+    titleSmall = TextStyle(
         fontFamily = fontFamily,
         fontSize = 16.sp,
         fontWeight = FontWeight.Medium,
@@ -268,6 +294,11 @@ private fun buildEverthingTypography(fontFamily: FontFamily): Typography = Typog
     bodyMedium = TextStyle(
         fontFamily = fontFamily,
         fontSize = 14.sp,
+        fontWeight = FontWeight.Normal,
+    ),
+    bodySmall = TextStyle(
+        fontFamily = fontFamily,
+        fontSize = 13.sp,
         fontWeight = FontWeight.Normal,
     ),
     labelMedium = TextStyle(

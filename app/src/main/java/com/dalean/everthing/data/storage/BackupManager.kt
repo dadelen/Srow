@@ -45,6 +45,20 @@ data class BackupPayload(
     val settings: BackupSettings? = null,
 )
 
+enum class BackupImportMode {
+    MERGE,
+    OVERWRITE,
+}
+
+data class BackupImportSummary(
+    val mode: BackupImportMode,
+    val importedItems: Int,
+    val importedWishlist: Int,
+    val skippedDuplicates: Int = 0,
+) {
+    val totalImported: Int get() = importedItems + importedWishlist
+}
+
 class BackupManager(
     private val context: Context,
     private val dao: EverthingDao,
@@ -97,7 +111,31 @@ class BackupManager(
         }
     }
 
-    suspend fun importFromZip(sourceUri: Uri): Result<BackupPayload> = withContext(Dispatchers.IO) {
+    suspend fun inspectZip(sourceUri: Uri): Result<BackupPayload> = withContext(Dispatchers.IO) {
+        runCatching {
+            val inputStream = context.contentResolver.openInputStream(sourceUri)
+                ?: error("无法读取备份文件")
+            var payloadJson: String? = null
+            ZipInputStream(BufferedInputStream(inputStream)).use { zipIn ->
+                var entry = zipIn.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory && entry.name == "backup.json") {
+                        payloadJson = zipIn.readBytes().toString(Charsets.UTF_8)
+                        break
+                    }
+                    zipIn.closeEntry()
+                    entry = zipIn.nextEntry
+                }
+            }
+            val rawJson = payloadJson ?: error("备份包内未找到 backup.json")
+            json.decodeFromString(BackupPayload.serializer(), rawJson)
+        }
+    }
+
+    suspend fun importFromZip(
+        sourceUri: Uri,
+        mode: BackupImportMode = BackupImportMode.MERGE,
+    ): Result<BackupImportSummary> = withContext(Dispatchers.IO) {
         runCatching {
             val inputStream = context.contentResolver.openInputStream(sourceUri)
                 ?: error("无法读取备份文件")
@@ -133,52 +171,94 @@ class BackupManager(
 
                 val rawJson = payloadJson ?: error("备份包内未找到 backup.json")
                 val payload = json.decodeFromString(BackupPayload.serializer(), rawJson)
+                val imagesDir = imageStorage.imagesDir
+                imagesDir.mkdirs()
 
-                dao.replaceAllData(
-                    categories = payload.categories,
-                    items = payload.items,
-                    maintenanceRecords = payload.maintenanceRecords,
-                    usageLogs = payload.usageLogs,
-                    wishlistItems = payload.wishlistItems,
-                )
+                if (mode == BackupImportMode.MERGE) {
+                    val imageNameMap = mutableMapOf<String, String>()
+                    val nowStamp = System.currentTimeMillis()
+                    stagingDir.listFiles()?.forEachIndexed { idx, stagedFile ->
+                        if (!stagedFile.isFile) return@forEachIndexed
+                        val originalName = stagedFile.name
+                        val target = File(imagesDir, originalName)
+                        if (!target.exists()) {
+                            stagedFile.copyTo(target, overwrite = false)
+                            imageNameMap[originalName] = originalName
+                        } else if (target.length() == stagedFile.length()) {
+                            // Likely identical image file already present; reuse without duplicating
+                            imageNameMap[originalName] = originalName
+                        } else {
+                            val uniqueName = "merge_${nowStamp}_${idx}_$originalName"
+                            stagedFile.copyTo(File(imagesDir, uniqueName), overwrite = true)
+                            imageNameMap[originalName] = uniqueName
+                        }
+                    }
 
-                payload.settings?.let { s ->
-                    val themeMode = runCatching { ThemeMode.valueOf(s.themeMode) }
-                        .getOrDefault(ThemeMode.SYSTEM)
-                    val appSkin = s.appSkin?.let { runCatching { AppSkin.valueOf(it) }.getOrNull() }
-                    settingsStore.restoreSettings(
-                        themeMode = themeMode,
-                        defaultCooldownDays = s.defaultCooldownDays,
-                        remindersEnabled = s.remindersEnabled,
-                        appSkin = appSkin,
+                    val counts = dao.mergeBackupData(
+                        categories = payload.categories,
+                        items = payload.items,
+                        maintenanceRecords = payload.maintenanceRecords,
+                        usageLogs = payload.usageLogs,
+                        wishlistItems = payload.wishlistItems,
+                        imageNameMap = imageNameMap,
+                    )
+                    imageStorage.invalidateCache()
+                    BackupImportSummary(
+                        mode = BackupImportMode.MERGE,
+                        importedItems = counts.importedItems,
+                        importedWishlist = counts.importedWishlist,
+                        skippedDuplicates = counts.skippedDuplicates,
+                    )
+                } else {
+                    dao.replaceAllData(
+                        categories = payload.categories,
+                        items = payload.items,
+                        maintenanceRecords = payload.maintenanceRecords,
+                        usageLogs = payload.usageLogs,
+                        wishlistItems = payload.wishlistItems,
+                    )
+
+                    payload.settings?.let { s ->
+                        val themeMode = runCatching { ThemeMode.valueOf(s.themeMode) }
+                            .getOrDefault(ThemeMode.SYSTEM)
+                        val appSkin = s.appSkin?.let { runCatching { AppSkin.valueOf(it) }.getOrNull() }
+                        settingsStore.restoreSettings(
+                            themeMode = themeMode,
+                            defaultCooldownDays = s.defaultCooldownDays,
+                            remindersEnabled = s.remindersEnabled,
+                            appSkin = appSkin,
+                        )
+                    }
+
+                    val backupOldDir = File(context.filesDir, "images_old_${System.currentTimeMillis()}")
+                    val hadOldDir = imagesDir.exists() && imagesDir.renameTo(backupOldDir)
+                    val swapped = stagingDir.renameTo(imagesDir)
+                    if (!swapped) {
+                        try {
+                            imagesDir.mkdirs()
+                            stagingDir.listFiles()?.forEach { restored ->
+                                restored.copyTo(File(imagesDir, restored.name), overwrite = true)
+                            }
+                        } catch (copyError: Throwable) {
+                            imagesDir.deleteRecursively()
+                            if (hadOldDir) {
+                                backupOldDir.renameTo(imagesDir)
+                            }
+                            throw copyError
+                        }
+                    }
+                    if (hadOldDir) {
+                        backupOldDir.deleteRecursively()
+                    }
+                    imageStorage.invalidateCache()
+
+                    BackupImportSummary(
+                        mode = BackupImportMode.OVERWRITE,
+                        importedItems = payload.items.size,
+                        importedWishlist = payload.wishlistItems.size,
+                        skippedDuplicates = 0,
                     )
                 }
-
-                val imagesDir = imageStorage.imagesDir
-                imagesDir.parentFile?.mkdirs()
-                val backupOldDir = File(context.filesDir, "images_old_${System.currentTimeMillis()}")
-                val hadOldDir = imagesDir.exists() && imagesDir.renameTo(backupOldDir)
-                val swapped = stagingDir.renameTo(imagesDir)
-                if (!swapped) {
-                    try {
-                        imagesDir.mkdirs()
-                        stagingDir.listFiles()?.forEach { restored ->
-                            restored.copyTo(File(imagesDir, restored.name), overwrite = true)
-                        }
-                    } catch (copyError: Throwable) {
-                        imagesDir.deleteRecursively()
-                        if (hadOldDir) {
-                            backupOldDir.renameTo(imagesDir)
-                        }
-                        throw copyError
-                    }
-                }
-                if (hadOldDir) {
-                    backupOldDir.deleteRecursively()
-                }
-                imageStorage.invalidateCache()
-
-                payload
             } finally {
                 if (stagingDir.exists()) {
                     stagingDir.deleteRecursively()

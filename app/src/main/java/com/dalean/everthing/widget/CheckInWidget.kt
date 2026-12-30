@@ -185,28 +185,30 @@ private fun CheckInWidgetContent(
     val isVintage = appSkin == AppSkin.VINTAGE_STAMP
     val isDark = VintageWidgetRenderer.isDarkForWidget(context, themeMode)
 
-    val bgColor = if (isVintage) {
-        ColorProvider(day = Color(0xFFFAF6EC), night = Color(0xFF241F1B))
-    } else {
-        ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF1C1C1E))
+    fun fixedColor(c: Color) = ColorProvider(day = c, night = c)
+    val bgColor = when {
+        isVintage && isDark -> fixedColor(Color(0xFF241F1B))
+        isVintage -> fixedColor(Color(0xFFFAF6EC))
+        isDark -> fixedColor(Color(0xFF1C1C1E))
+        else -> fixedColor(Color(0xFFFFFFFF))
     }
-    val actionBg = ColorProvider(day = Color(0xFF1C1C1E), night = Color(0xFFFFFFFF))
-    val onAction = if (isVintage) {
-        ColorProvider(day = Color(0xFFF7F1E5), night = Color(0xFFF7F1E5))
-    } else {
-        ColorProvider(day = Color(0xFFFFFFFF), night = Color(0xFF000000))
+    val actionBg = if (isDark) fixedColor(Color(0xFFFFFFFF)) else fixedColor(Color(0xFF1C1C1E))
+    val onAction = when {
+        isVintage -> fixedColor(Color(0xFFF7F1E5))
+        isDark -> fixedColor(Color(0xFF000000))
+        else -> fixedColor(Color(0xFFFFFFFF))
     }
-    val textPrimary = if (isVintage) {
-        if (isDark) ColorProvider(day = Color(0xFFF0E7D8), night = Color(0xFFF0E7D8))
-        else ColorProvider(day = Color(0xFF2A231D), night = Color(0xFF2A231D))
-    } else {
-        ColorProvider(day = Color(0xFF000000), night = Color(0xFFFFFFFF))
+    val textPrimary = when {
+        isVintage && isDark -> fixedColor(Color(0xFFF0E7D8))
+        isVintage -> fixedColor(Color(0xFF2A231D))
+        isDark -> fixedColor(Color(0xFFFFFFFF))
+        else -> fixedColor(Color(0xFF1C1C1E))
     }
-    val textSecondary = if (isVintage) {
-        if (isDark) ColorProvider(day = Color(0xFFB3A694), night = Color(0xFFB3A694))
-        else ColorProvider(day = Color(0xFF6D6155), night = Color(0xFF6D6155))
-    } else {
-        ColorProvider(day = Color(0xFF6C6C70), night = Color(0xFF8E8E93))
+    val textSecondary = when {
+        isVintage && isDark -> fixedColor(Color(0xFFB5AFA5))
+        isVintage -> fixedColor(Color(0xFF5A554E))
+        isDark -> fixedColor(Color(0xFFA6A6AC))
+        else -> fixedColor(Color(0xFF5C5C62))
     }
     val fontFamily = if (isVintage) FontFamily.Serif else null
 
@@ -257,7 +259,10 @@ private fun CheckInWidgetContent(
         // 4×1 Strip
         Row(
             modifier = cardBgModifier
-                .padding(horizontal = if (isVintage) 18.dp else 16.dp, vertical = 12.dp),
+                .padding(
+                    horizontal = if (isVintage) 16.dp else 16.dp,
+                    vertical = if (isVintage) 10.dp else 12.dp,
+                ),
             verticalAlignment = Alignment.Vertical.CenterVertically,
         ) {
             Column(
@@ -275,28 +280,29 @@ private fun CheckInWidgetContent(
                     ),
                     maxLines = 1,
                 )
-                Spacer(modifier = GlanceModifier.height(4.dp))
+                Spacer(modifier = GlanceModifier.height(3.dp))
                 Text(
                     text = "${data.unitCostText} · ${data.useCount}次",
                     style = TextStyle(color = textSecondary, fontSize = 12.sp, fontFamily = fontFamily),
                     maxLines = 1,
                 )
             }
-            Spacer(modifier = GlanceModifier.width(12.dp))
+            Spacer(modifier = GlanceModifier.width(10.dp))
             if (data.isActive) {
+                val stripBtnDp = if (isVintage) 36 else 42
                 val btnModifier = if (isVintage) {
                     val ringBitmap = remember {
-                        VintageWidgetRenderer.renderDoubleRingButton(context = context, sizeDp = 42f)
+                        VintageWidgetRenderer.renderDoubleRingButton(context = context, sizeDp = stripBtnDp.toFloat())
                     }
                     GlanceModifier
-                        .size(42.dp)
-                        .cornerRadius(21.dp)
+                        .size(stripBtnDp.dp)
+                        .cornerRadius((stripBtnDp / 2).dp)
                         .background(ImageProvider(ringBitmap), contentScale = ContentScale.FillBounds)
                         .clickable(checkInAction)
                 } else {
                     GlanceModifier
-                        .size(42.dp)
-                        .cornerRadius(21.dp)
+                        .size(stripBtnDp.dp)
+                        .cornerRadius((stripBtnDp / 2).dp)
                         .background(actionBg)
                         .clickable(checkInAction)
                 }

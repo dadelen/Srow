@@ -215,6 +215,7 @@ fun BatchOcrScreen(
     val savedCount = drafts.count { it.status == BatchDraftStatus.SAVED }
     val skippedCount = drafts.count { it.status == BatchDraftStatus.SKIPPED }
     val parsingCount = drafts.count { it.status == BatchDraftStatus.QUEUED || it.status == BatchDraftStatus.PARSING }
+    val failedCount = drafts.count { it.status == BatchDraftStatus.FAILED }
     val pendingCount = drafts.count { it.status == BatchDraftStatus.READY || it.status == BatchDraftStatus.FAILED }
     val allHandled = parsingCount == 0 && pendingCount == 0
 
@@ -384,13 +385,14 @@ fun BatchOcrScreen(
                         color = palette.textPrimary,
                     )
                     val subtitle = when {
-                        parsingCount > 0 -> "正在识别 ${totalCount - parsingCount + 1} / $totalCount…"
                         allHandled -> "已完成 · 已添加 $savedCount · 跳过 $skippedCount"
+                        parsingCount > 0 -> "识别中 $parsingCount · 待确认 $pendingCount · 已添加 $savedCount"
+                        failedCount > 0 -> "待确认 $pendingCount（$failedCount 需手填）· 已添加 $savedCount"
                         else -> "待确认 $pendingCount · 已添加 $savedCount"
                     }
                     Text(
                         text = subtitle,
-                        fontSize = 11.sp,
+                        fontSize = 11.5.sp,
                         color = if (parsingCount > 0) palette.signal else palette.textSecondary,
                         style = TextStyle(fontFeatureSettings = "tnum"),
                     )
@@ -421,14 +423,14 @@ fun BatchOcrScreen(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(if (readyCount > 0) palette.accent else palette.secondaryContainer)
-                            .clickable(enabled = readyCount > 0) { confirmAllReady() }
+                            .clickable(enabled = pendingCount > 0) { confirmAllReady() }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                     ) {
                         Text(
-                            text = if (readyCount > 0) "确认全部($readyCount)" else "确认全部",
+                            text = if (readyCount > 0) "确认可用的 $readyCount 项" else "确认可用",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = if (readyCount > 0) palette.onAccent else palette.textTertiary,
+                            color = if (readyCount > 0) palette.onAccent else palette.textSecondary,
                         )
                     }
                 }
@@ -721,27 +723,31 @@ private fun BatchOcrDraftCard(
                     size = 40.dp,
                     cornerRadius = 10.dp,
                 )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "第 ${index + 1} 张订单截图",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.textSecondary,
-                    )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "第 ${index + 1} 张订单截图",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary,
+                        )
+                        if (draft.status == BatchDraftStatus.FAILED) {
+                            com.dalean.everthing.ui.components.StatusPillBadge(
+                                text = "需手动填写",
+                                textColor = palette.amber,
+                                backgroundColor = palette.amberTint,
+                            )
+                        }
+                    }
                     if (!draft.errorHint.isNullOrBlank()) {
                         Text(
                             text = draft.errorHint,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                             color = palette.amber,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    } else if (draft.specTags.isNotEmpty()) {
-                        Text(
-                            text = draft.specTags.joinToString(" · "),
-                            fontSize = 11.sp,
-                            color = palette.textTertiary,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
@@ -888,13 +894,14 @@ private fun BatchOcrDraftCard(
                         .clip(RoundedCornerShape(8.dp))
                         .background(palette.secondaryContainer)
                         .clickable(onClick = onOpenCategoryPicker)
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = categoryLabel,
-                        fontSize = 12.sp,
+                        text = "分类 · $categoryLabel",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
                         color = palette.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -903,7 +910,7 @@ private fun BatchOcrDraftCard(
                     Icon(
                         imageVector = IosIcons.CaretUpDown,
                         contentDescription = null,
-                        tint = palette.textTertiary.copy(alpha = 0.75f),
+                        tint = palette.textSecondary,
                         modifier = Modifier.size(13.dp),
                     )
                 }

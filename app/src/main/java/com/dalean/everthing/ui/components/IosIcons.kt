@@ -2,6 +2,8 @@ package com.dalean.everthing.ui.components
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.unit.dp
@@ -79,19 +81,39 @@ object IosIcons {
         )
     }
 
-    // sliders-horizontal (regular)
+    // gear-six (regular 16px stroke silhouette matching gear-six-fill)
     val TabSettings: ImageVector by lazy {
-        phosphorIcon(
-            "TabSettings",
-            "M40,88H73a32,32,0,0,0,62,0h81a8,8,0,0,0,0-16H135a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16Zm64-24A16,16,0,1,1,88,80,16,16,0,0,1,104,64ZM216,168H199a32,32,0,0,0-62,0H40a8,8,0,0,0,0,16h97a32,32,0,0,0,62,0h17a8,8,0,0,0,0-16Zm-48,24a16,16,0,1,1,16-16A16,16,0,0,1,168,192Z",
-        )
+        ImageVector.Builder(
+            name = "PhosphorTabSettings",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 256f,
+            viewportHeight = 256f,
+        ).apply {
+            addPath(
+                pathData = addPathNodes(
+                    "M237.94,107.21a8,8,0,0,0-3.89-5.4l-29.83-17-.12-33.62a8,8,0,0,0-2.83-6.08,111.91,111.91,0,0,0-36.72-20.67,8,8,0,0,0-6.46.59L128,41.85,97.88,25a8,8,0,0,0-6.46-.59A111.91,111.91,0,0,0,54.7,45.08a8,8,0,0,0-2.83,6.08l-.12,33.62-29.83,17a8,8,0,0,0-3.89,5.4,111.39,111.39,0,0,0,0,41.58,8,8,0,0,0,3.89,5.4l29.83,17,.12,33.62a8,8,0,0,0,2.83,6.08,111.91,111.91,0,0,0,36.72,20.67,8,8,0,0,0,6.46-.59L128,214.15,158.12,231a8,8,0,0,0,6.46.59,111.91,111.91,0,0,0,36.72-20.67,8,8,0,0,0,2.83-6.08l.12-33.62,29.83-17a8,8,0,0,0,3.89-5.4A111.39,111.39,0,0,0,237.94,107.21Z"
+                ),
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 16f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+            addPath(
+                pathData = addPathNodes("M128,92a36,36,0,1,0,36,36A36,36,0,0,0,128,92Z"),
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 16f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            )
+        }.build()
     }
 
-    // sliders-horizontal (fill)
+    // gear-six (fill)
     val TabSettingsActive: ImageVector by lazy {
         phosphorIcon(
             "TabSettingsActive",
-            "M32,80a8,8,0,0,1,8-8H77.17a28,28,0,0,1,53.66,0H216a8,8,0,0,1,0,16H130.83a28,28,0,0,1-53.66,0H40A8,8,0,0,1,32,80Zm184,88H194.83a28,28,0,0,0-53.66,0H40a8,8,0,0,0,0,16H141.17a28,28,0,0,0,53.66,0H216a8,8,0,0,0,0-16Z",
+            "M237.94,107.21a8,8,0,0,0-3.89-5.4l-29.83-17-.12-33.62a8,8,0,0,0-2.83-6.08,111.91,111.91,0,0,0-36.72-20.67,8,8,0,0,0-6.46.59L128,41.85,97.88,25a8,8,0,0,0-6.46-.59A111.91,111.91,0,0,0,54.7,45.08a8,8,0,0,0-2.83,6.08l-.12,33.62-29.83,17a8,8,0,0,0-3.89,5.4,111.39,111.39,0,0,0,0,41.58,8,8,0,0,0,3.89,5.4l29.83,17,.12,33.62a8,8,0,0,0,2.83,6.08,111.91,111.91,0,0,0,36.72,20.67,8,8,0,0,0,6.46-.59L128,214.15,158.12,231a8,8,0,0,0,6.46.59,111.91,111.91,0,0,0,36.72-20.67,8,8,0,0,0,2.83-6.08l.12-33.62,29.83-17a8,8,0,0,0,3.89-5.4A111.39,111.39,0,0,0,237.94,107.21ZM128,168a40,40,0,1,1,40-40A40,40,0,0,1,128,168Z",
         )
     }
 
@@ -276,6 +298,14 @@ object IosIcons {
         phosphorIcon(
             "Minus",
             "M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z",
+        )
+    }
+
+    // dots-three (bold — horizontal overflow menu)
+    val MoreHorizontal: ImageVector by lazy {
+        phosphorIcon(
+            "MoreHorizontal",
+            "M144,128a16,16,0,1,1-16-16A16,16,0,0,1,144,128ZM60,112a16,16,0,1,0,16,16A16,16,0,0,0,60,112Zm136,0a16,16,0,1,0,16,16A16,16,0,0,0,196,112Z",
         )
     }
 

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -22,6 +23,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -45,6 +47,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -52,8 +55,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.dalean.everthing.data.model.CalcMode
 import com.dalean.everthing.data.model.ItemSortOption
 import com.dalean.everthing.data.model.ItemWithDetails
+import com.dalean.everthing.domain.CostCalculator
 import com.dalean.everthing.ui.MainUiState
 import com.dalean.everthing.ui.components.EmptyPlaceholder
 import com.dalean.everthing.ui.components.IosIcons
@@ -131,12 +136,8 @@ fun AssetSearchScreen(
             }
             .let { list ->
                 when (selectedSort) {
-                    ItemSortOption.UNIT_COST_DESC -> list.sortedByDescending {
-                        it.breakdown.unitCostCents ?: it.breakdown.netCostCents.toDouble()
-                    }
-                    ItemSortOption.UNIT_COST_ASC -> list.sortedBy {
-                        it.breakdown.unitCostCents ?: Double.MAX_VALUE
-                    }
+                    ItemSortOption.UNIT_COST_DESC -> CostCalculator.sortItemsByUnitCost(list, descending = true)
+                    ItemSortOption.UNIT_COST_ASC -> CostCalculator.sortItemsByUnitCost(list, descending = false)
                     ItemSortOption.PURCHASE_DATE_DESC -> list.sortedByDescending { it.item.purchaseDate }
                     ItemSortOption.MAINTENANCE_DESC -> list.sortedByDescending { it.breakdown.maintenanceTotalCents }
                     ItemSortOption.SERVICE_DAYS_DESC -> list.sortedByDescending { it.breakdown.serviceDays }
@@ -145,13 +146,21 @@ fun AssetSearchScreen(
     }
 
     val hasCondition = query.isNotBlank() || selectedCategoryId != null || selectedSubcategory != null
+    val hasActiveFilter = selectedCategoryId != null || selectedSubcategory != null || selectedSort != ItemSortOption.UNIT_COST_DESC
     val chipShape = if (palette.isVintage) RoundedCornerShape(8.dp) else CircleShape
     val activeChipBg = if (palette.isVintage) palette.stampAccent else palette.accent
     val activeChipFg = if (palette.isVintage) Color(0xFFFAF6EC) else palette.onAccent
+    val gridState = rememberLazyGridState()
 
     fun dismissIme() {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
+    }
+
+    LaunchedEffect(gridState.isScrollInProgress) {
+        if (gridState.isScrollInProgress) {
+            dismissIme()
+        }
     }
 
     Column(
@@ -159,7 +168,8 @@ fun AssetSearchScreen(
             .fillMaxSize()
             .vintagePaperBackground()
             .statusBarsPadding()
-            .navigationBarsPadding(),
+            .navigationBarsPadding()
+            .imePadding(),
     ) {
         // Top search bar with back button
         Row(
@@ -167,7 +177,7 @@ fun AssetSearchScreen(
                 .fillMaxWidth()
                 .padding(horizontal = EverthingDimens.ScreenHorizontalPadding, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val backShadow = if (palette.isDark || palette.isVintage) {
                 Modifier
@@ -181,53 +191,56 @@ fun AssetSearchScreen(
             }
             Box(
                 modifier = Modifier
-                    .then(backShadow)
-                    .size(38.dp)
+                    .size(44.dp)
                     .clip(CircleShape)
-                    .background(palette.card)
-                    .then(
-                        if (palette.isVintage) {
-                            Modifier.border(0.8.dp, palette.frameBorderOuter, CircleShape)
-                        } else {
-                            Modifier
-                        }
-                    )
                     .clickable {
                         dismissIme()
                         onBack()
                     },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    imageVector = IosIcons.ChevronLeft,
-                    contentDescription = "返回",
-                    tint = palette.textPrimary,
-                    modifier = Modifier.size(18.dp),
-                )
+                Box(
+                    modifier = Modifier
+                        .then(backShadow)
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(palette.card)
+                        .border(
+                            width = if (palette.isVintage) 0.8.dp else 0.5.dp,
+                            color = if (palette.isVintage) palette.frameBorderOuter else palette.hairline,
+                            shape = CircleShape,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = IosIcons.ChevronLeft,
+                        contentDescription = "返回",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
 
             val inputShape = if (palette.isVintage) RoundedCornerShape(10.dp) else RoundedCornerShape(14.dp)
             Row(
                 modifier = Modifier
                     .weight(1f)
-                    .height(42.dp)
+                    .height(44.dp)
                     .clip(inputShape)
                     .background(palette.card)
-                    .then(
-                        if (palette.isVintage) {
-                            Modifier.border(0.8.dp, palette.frameBorderOuter, inputShape)
-                        } else {
-                            Modifier
-                        }
+                    .border(
+                        width = if (palette.isVintage) 0.8.dp else 0.8.dp,
+                        color = if (palette.isVintage) palette.frameBorderOuter else palette.hairline,
+                        shape = inputShape,
                     )
-                    .padding(horizontal = 12.dp),
+                    .padding(start = 12.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Icon(
                     imageVector = IosIcons.Search,
                     contentDescription = null,
-                    tint = palette.textTertiary,
+                    tint = palette.textSecondary,
                     modifier = Modifier.size(18.dp),
                 )
                 Box(
@@ -262,18 +275,25 @@ fun AssetSearchScreen(
                 if (query.isNotEmpty()) {
                     Box(
                         modifier = Modifier
-                            .size(20.dp)
+                            .size(36.dp)
                             .clip(CircleShape)
-                            .background(palette.secondaryContainer)
                             .clickable { query = "" },
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(
-                            imageVector = IosIcons.Close,
-                            contentDescription = "清除搜索",
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(12.dp),
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(20.dp)
+                                .clip(CircleShape)
+                                .background(palette.secondaryContainer),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = IosIcons.Close,
+                                contentDescription = "清除关键词",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(12.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -324,11 +344,11 @@ fun AssetSearchScreen(
             }
         }
 
-        // Subcategory chips when a category with subcategories is active
+        // Subcategory chips when a category with subcategories is active (lighter secondary style)
         AnimatedVisibility(
             visible = subCounts.isNotEmpty(),
-            enter = EverthingMotion.expandVertical(),
-            exit = EverthingMotion.shrinkVertical(),
+            enter = EverthingMotion.expandVertical(isVintage = palette.isVintage),
+            exit = EverthingMotion.shrinkVertical(isVintage = palette.isVintage),
         ) {
             LazyRow(
                 modifier = Modifier
@@ -345,6 +365,7 @@ fun AssetSearchScreen(
                         activeBg = activeChipBg,
                         activeFg = activeChipFg,
                         compact = true,
+                        secondary = true,
                         onClick = {
                             dismissIme()
                             selectedSubcategory = null
@@ -360,6 +381,7 @@ fun AssetSearchScreen(
                         activeBg = activeChipBg,
                         activeFg = activeChipFg,
                         compact = true,
+                        secondary = true,
                         onClick = {
                             dismissIme()
                             selectedSubcategory = if (selected) null else sub
@@ -369,7 +391,7 @@ fun AssetSearchScreen(
             }
         }
 
-        // Result count & inline sort toggle (no modal dialog -> zero IME conflict)
+        // Result count, clear-filter button & inline sort toggle (no modal dialog -> zero IME conflict)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -378,16 +400,41 @@ fun AssetSearchScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = if (hasCondition) "找到 ${results.size} 件物品" else "共 ${results.size} 件物品",
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium,
-                color = palette.textSecondary,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = if (hasCondition) "找到 ${results.size} 件物品" else "共 ${results.size} 件物品",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textSecondary,
+                )
+                if (hasActiveFilter) {
+                    Text(
+                        text = "清空筛选",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.signal,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable {
+                                dismissIme()
+                                selectedCategoryId = null
+                                selectedSubcategory = null
+                                selectedSort = ItemSortOption.UNIT_COST_DESC
+                                sortExpanded = false
+                            }
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            val isCustomSort = selectedSort != ItemSortOption.UNIT_COST_DESC
+            val sortTint = if (sortExpanded || isCustomSort) palette.textPrimary else palette.textSecondary
             Row(
                 modifier = Modifier
                     .clip(chipShape)
-                    .background(if (sortExpanded || selectedSort != ItemSortOption.UNIT_COST_DESC) palette.secondaryContainer else Color.Transparent)
+                    .background(if (sortExpanded || isCustomSort) palette.secondaryContainer else Color.Transparent)
                     .clickable {
                         dismissIme()
                         sortExpanded = !sortExpanded
@@ -399,22 +446,30 @@ fun AssetSearchScreen(
                 Icon(
                     imageVector = IosIcons.Sort,
                     contentDescription = "排序",
-                    tint = palette.textSecondary,
+                    tint = sortTint,
                     modifier = Modifier.size(14.dp),
                 )
                 Text(
                     text = selectedSort.label,
                     fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = palette.textSecondary,
+                    fontWeight = if (isCustomSort) FontWeight.SemiBold else FontWeight.Medium,
+                    color = sortTint,
+                )
+                Icon(
+                    imageVector = IosIcons.ChevronDown,
+                    contentDescription = null,
+                    tint = sortTint,
+                    modifier = Modifier
+                        .size(12.dp)
+                        .graphicsLayer { rotationZ = if (sortExpanded) 180f else 0f },
                 )
             }
         }
 
         AnimatedVisibility(
             visible = sortExpanded,
-            enter = EverthingMotion.expandVertical(),
-            exit = EverthingMotion.shrinkVertical(),
+            enter = EverthingMotion.expandVertical(isVintage = palette.isVintage),
+            exit = EverthingMotion.shrinkVertical(isVintage = palette.isVintage),
         ) {
             WrapFlowRow(
                 modifier = Modifier
@@ -443,6 +498,7 @@ fun AssetSearchScreen(
 
         // Results grid
         LazyVerticalGrid(
+            state = gridState,
             columns = GridCells.Fixed(2),
             modifier = Modifier
                 .fillMaxWidth()
@@ -471,6 +527,44 @@ fun AssetSearchScreen(
                             null
                         },
                     )
+                }
+            } else if (selectedSort == ItemSortOption.UNIT_COST_DESC || selectedSort == ItemSortOption.UNIT_COST_ASC) {
+                val byDay = results.filter { it.calcMode == CalcMode.BY_DAY }
+                val byCountUsed = results.filter { it.calcMode == CalcMode.BY_COUNT && it.breakdown.unitCostCents != null }
+                val byCountUnused = results.filter { it.calcMode == CalcMode.BY_COUNT && it.breakdown.unitCostCents == null }
+                val buckets = buildList {
+                    if (byDay.isNotEmpty()) add(Triple("search_day", "按天计费", byDay))
+                    if (byCountUsed.isNotEmpty()) add(Triple("search_count", "按次计费", byCountUsed))
+                    if (byCountUnused.isNotEmpty()) add(Triple("search_unused", "尚未使用", byCountUnused))
+                }
+                val showGroupHeaders = buckets.size > 1
+                buckets.forEachIndexed { bucketIdx, (bucketKey, bucketLabel, bucketItems) ->
+                    if (showGroupHeaders) {
+                        item(key = bucketKey, span = { GridItemSpan(maxLineSpan) }) {
+                            AssetBillingGroupHeader(
+                                title = bucketLabel,
+                                count = bucketItems.size,
+                                topPadding = if (bucketIdx == 0) 2.dp else 8.dp,
+                            )
+                        }
+                    }
+                    items(bucketItems, key = { it.item.id }) { detail ->
+                        AssetSquareCard(
+                            detail = detail,
+                            imageFile = resolveImage(detail.item.imagePath),
+                            hasAttentionAlert = detail.item.id in state.attentionItemIds,
+                            onClick = {
+                                dismissIme()
+                                onItemClick(detail)
+                            },
+                            onQuickCheckIn = { onQuickCheckIn(detail) },
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = EverthingMotion.gridFadeInTween(isVintage = palette.isVintage),
+                                fadeOutSpec = EverthingMotion.gridFadeOutTween(isVintage = palette.isVintage),
+                                placementSpec = EverthingMotion.gridPlacementSpring(isVintage = palette.isVintage),
+                            ),
+                        )
+                    }
                 }
             } else {
                 items(results, key = { it.item.id }) { detail ->
@@ -503,20 +597,33 @@ internal fun SearchFilterChip(
     activeBg: Color,
     activeFg: Color,
     compact: Boolean = false,
+    secondary: Boolean = false,
     onClick: () -> Unit,
 ) {
     val palette = LocalEverthingPalette.current
+    val bgColor = when {
+        selected && secondary -> palette.secondaryContainer
+        selected -> activeBg
+        secondary -> Color.Transparent
+        else -> palette.card
+    }
+    val fgColor = when {
+        selected && secondary -> palette.textPrimary
+        selected -> activeFg
+        else -> palette.textSecondary
+    }
+    val borderMod = when {
+        selected && secondary -> Modifier.border(0.8.dp, palette.textSecondary.copy(alpha = 0.45f), shape)
+        !selected && secondary -> Modifier.border(0.6.dp, palette.hairline, shape)
+        !selected && palette.isVintage -> Modifier.border(0.8.dp, palette.frameBorderOuter, shape)
+        !selected -> Modifier.border(0.5.dp, palette.hairline, shape)
+        else -> Modifier
+    }
     Box(
         modifier = Modifier
             .clip(shape)
-            .background(if (selected) activeBg else palette.card)
-            .then(
-                if (!selected && palette.isVintage) {
-                    Modifier.border(0.8.dp, palette.frameBorderOuter, shape)
-                } else {
-                    Modifier
-                }
-            )
+            .background(bgColor)
+            .then(borderMod)
             .clickable(onClick = onClick)
             .padding(
                 horizontal = if (compact) 10.dp else 12.dp,
@@ -528,7 +635,7 @@ internal fun SearchFilterChip(
             text = label,
             fontSize = if (compact) 12.sp else 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-            color = if (selected) activeFg else palette.textSecondary,
+            color = fgColor,
             maxLines = 1,
         )
     }

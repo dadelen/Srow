@@ -1,6 +1,7 @@
 package com.dalean.everthing.ui
 
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -26,6 +27,9 @@ import com.dalean.everthing.data.model.WishlistWithCategory
 import com.dalean.everthing.data.preferences.SettingsStore
 import com.dalean.everthing.data.preferences.UserSettings
 import com.dalean.everthing.data.repository.EverthingRepository
+import com.dalean.everthing.data.storage.BackupImportMode
+import com.dalean.everthing.data.storage.BackupImportSummary
+import com.dalean.everthing.data.storage.BackupPayload
 import com.dalean.everthing.domain.CostCalculator
 import com.dalean.everthing.domain.LineageCalculator
 import com.dalean.everthing.domain.RealityCheckCalculator
@@ -43,6 +47,7 @@ import java.io.File
 import java.time.LocalDate
 import java.time.YearMonth
 
+@Immutable
 data class MainUiState(
     val isLoaded: Boolean = false,
     val categories: List<CategoryEntity> = emptyList(),
@@ -257,13 +262,12 @@ class MainViewModel(
         derivedDbFlow,
         uiFilterFlow,
     ) { derived, filter ->
-        val filteredItems = derived.allItems
-            .filter { detail ->
+        val filteredItems = CostCalculator.sortItemsByUnitCost(
+            items = derived.allItems.filter { detail ->
                 filter.statusFilter == null || detail.status == filter.statusFilter
-            }
-            .sortedByDescending {
-                it.breakdown.unitCostCents ?: it.breakdown.netCostCents.toDouble()
-            }
+            },
+            descending = true,
+        )
 
         val filteredWishlists = derived.allWishlists
             .filter { entry -> entry.status == filter.wishlistStatus }
@@ -557,11 +561,17 @@ class MainViewModel(
         viewModelScope.launch { onResult(repository.exportBackup(uri)) }
     }
 
-    fun importBackup(uri: Uri, onResult: (Result<Int>) -> Unit) {
+    fun inspectBackup(uri: Uri, onResult: (Result<BackupPayload>) -> Unit) {
+        viewModelScope.launch { onResult(repository.inspectBackup(uri)) }
+    }
+
+    fun importBackup(
+        uri: Uri,
+        mode: BackupImportMode = BackupImportMode.MERGE,
+        onResult: (Result<BackupImportSummary>) -> Unit,
+    ) {
         viewModelScope.launch {
-            val res = repository.importBackup(uri)
-            val result = res.map { it.items.size + it.wishlistItems.size }
-            onResult(result)
+            onResult(repository.importBackup(uri, mode))
         }
     }
 

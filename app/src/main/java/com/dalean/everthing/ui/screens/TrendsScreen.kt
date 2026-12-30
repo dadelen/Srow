@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -37,6 +38,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -67,6 +69,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -84,15 +89,20 @@ import com.dalean.everthing.data.model.MonthlySpend
 import com.dalean.everthing.domain.CostCalculator
 import com.dalean.everthing.ui.MainUiState
 import com.dalean.everthing.ui.components.IosCard
+import com.dalean.everthing.ui.components.IosCardRole
 import com.dalean.everthing.ui.components.IosGroupedDivider
 import com.dalean.everthing.ui.components.IosIcons
 import com.dalean.everthing.ui.components.IosModalSheet
+import com.dalean.everthing.ui.components.IosSectionHeader
 import com.dalean.everthing.ui.components.IosSlidingSegmentedControl
 import com.dalean.everthing.ui.components.IosSwitch
+import com.dalean.everthing.ui.components.LineageChainDetailSheet
+import com.dalean.everthing.ui.components.LineageLedgerIndexRow
 import com.dalean.everthing.ui.components.LocalIosSheetDismiss
 import com.dalean.everthing.ui.components.AnimatedMoneyText
 import com.dalean.everthing.ui.components.MoneyText
 import com.dalean.everthing.ui.components.RollingNumberText
+import com.dalean.everthing.ui.components.StatusBarFadeOverlay
 import com.dalean.everthing.ui.components.vintagePaperBackground
 import com.dalean.everthing.ui.theme.EverthingDimens
 import com.dalean.everthing.ui.theme.EverthingMotion
@@ -117,10 +127,8 @@ fun TrendsScreen(
     val palette = LocalEverthingPalette.current
     var chartTab by remember { mutableIntStateOf(0) } // 0 = 月度, 1 = 分类
     var rankingTab by remember { mutableIntStateOf(0) } // 0 = 最值好物, 1 = 后续支出榜
-    var localExpandedRoots by remember { mutableStateOf(expandedChainRoots) }
-    var managingChain by remember { mutableStateOf<LineageChain?>(null) }
+    var inspectingChain by remember { mutableStateOf<LineageChain?>(null) }
     var confirmingSuggestion by remember { mutableStateOf<LineageSuggestion?>(null) }
-    val activeExpandedRoots = if (onToggleChainRoot != null) expandedChainRoots else localExpandedRoots
 
     val bestValueItems = remember(state.allItems) {
         CostCalculator.rankBestValueItems(state.allItems, limit = 5)
@@ -132,19 +140,20 @@ fun TrendsScreen(
             .take(5)
     }
 
-    LazyColumn(
-        state = listState,
-        modifier = Modifier
-            .fillMaxSize()
-            .vintagePaperBackground(),
-        contentPadding = PaddingValues(
-            start = EverthingDimens.ScreenHorizontalPadding,
-            end = EverthingDimens.ScreenHorizontalPadding,
-            bottom = bottomPadding,
-        ),
-        verticalArrangement = Arrangement.spacedBy(EverthingDimens.SectionSpacing),
-    ) {
-        // Unified top summary card
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            modifier = Modifier
+                .fillMaxSize()
+                .vintagePaperBackground(),
+            contentPadding = PaddingValues(
+                start = EverthingDimens.ScreenHorizontalPadding,
+                end = EverthingDimens.ScreenHorizontalPadding,
+                bottom = bottomPadding,
+            ),
+            verticalArrangement = Arrangement.spacedBy(EverthingDimens.SectionSpacing),
+        ) {
+        // Unified top summary card (actual expenditure & recovery only)
         item(key = "macro") {
             IosCard(
                 modifier = Modifier
@@ -153,11 +162,12 @@ fun TrendsScreen(
                     .padding(top = 12.dp),
                 cornerRadius = EverthingDimens.HeroCardRadius,
                 contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+                role = IosCardRole.HERO,
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 40.dp),
+                        .heightIn(min = 32.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -170,7 +180,7 @@ fun TrendsScreen(
                     Text(
                         text = "共 ${state.allItems.size} 件",
                         fontSize = 12.sp,
-                        color = palette.textTertiary,
+                        color = palette.textSecondary,
                     )
                 }
                 Spacer(Modifier.height(4.dp))
@@ -204,103 +214,147 @@ fun TrendsScreen(
                         label = "二手回血",
                         value = "¥${CostCalculator.formatYuanCompact(state.assetSummary.totalResaleCents)}",
                         numericValue = state.assetSummary.totalResaleCents.toDouble(),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Box(
-                        modifier = Modifier
-                            .width(0.5.dp)
-                            .height(24.dp)
-                            .background(palette.hairline),
-                    )
-                    HeroMetricCell(
-                        label = "解毒省下",
-                        value = "¥${CostCalculator.formatYuanCompact(state.wishlistSummary.droppedSavedCents)}",
-                        numericValue = state.wishlistSummary.droppedSavedCents.toDouble(),
-                        valueColor = palette.green,
+                        valueColor = if (state.assetSummary.totalResaleCents > 0L) palette.green else palette.textPrimary,
                         modifier = Modifier.weight(1f),
                     )
                 }
             }
         }
 
-        // Unified Chart Card: 月度 | 分类
-        item(key = "chart_card") {
-            IosCard(
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = EverthingDimens.ItemCardRadius,
-                contentPadding = PaddingValues(16.dp),
-            ) {
-                IosSlidingSegmentedControl(
-                    items = listOf("月度", "分类"),
-                    selectedIndex = chartTab,
-                    onSelect = { chartTab = it },
-                    height = 38.dp,
-                )
-
-                Spacer(Modifier.height(16.dp))
-
-                AnimatedContent(
-                    targetState = chartTab,
-                    transitionSpec = {
-                        EverthingMotion.sheetStepTransition(
-                            forward = targetState > initialState,
-                            isVintage = palette.isVintage,
-                        )
-                    },
-                    label = "chartContent",
-                ) { tab ->
-                    if (tab == 0) {
-                        InteractiveMonthlyChart(
-                            data = state.monthlySpends,
-                            hasPlayedEntry = hasPlayedChartEntry,
-                            onEntryPlayed = onChartEntryPlayed,
-                        )
-                    } else {
-                        if (state.categorySpends.isEmpty()) {
-                            Text(
-                                text = "还没有分类开销",
-                                fontSize = 13.sp,
-                                color = palette.textSecondary,
-                                modifier = Modifier.padding(vertical = 16.dp),
-                            )
-                        } else {
-                            val maxTotal = state.categorySpends.maxOf { it.totalCents }.coerceAtLeast(1L)
-                            val totalAllCategories = remember(state.categorySpends) {
-                                state.categorySpends.sumOf { it.totalCents }.coerceAtLeast(1L)
-                            }
-                            val hasAnyMaintenance = remember(state.categorySpends) {
-                                state.categorySpends.any { it.maintenanceCents > 0L }
-                            }
-                            var expandedCategoryId by remember { mutableStateOf<Long?>(null) }
-                            val categoryProgress = remember(state.categorySpends) { Animatable(0f) }
-                            LaunchedEffect(state.categorySpends) {
-                                categoryProgress.snapTo(0f)
-                                categoryProgress.animateTo(
-                                    targetValue = 1f,
-                                    animationSpec = EverthingMotion.chartGrowthTween(isVintage = palette.isVintage),
+        // Separate rational-consumption review card (keeps estimated detox savings distinct from actual spend)
+        if (state.wishlistSummary.droppedCount > 0 || state.wishlistSummary.droppedSavedCents > 0L) {
+            item(key = "rational_review") {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    IosSectionHeader(
+                        title = "理性消费复盘",
+                        subtitle = "已解毒 ${state.wishlistSummary.droppedCount} 项",
+                    )
+                    IosCard(
+                        modifier = Modifier.fillMaxWidth(),
+                        cornerRadius = EverthingDimens.ItemCardRadius,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+                        role = IosCardRole.GROUPED,
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Text(
+                                    text = "解毒估算省下",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    text = "按心愿预估价估算，不计入实际支出",
+                                    fontSize = 12.sp,
+                                    color = palette.textSecondary,
                                 )
                             }
-                            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                                if (hasAnyMaintenance) {
-                                    ChartLegendRow(
-                                        purchaseColor = palette.accent,
-                                        maintenanceColor = palette.amber,
+                            Spacer(Modifier.width(12.dp))
+                            AnimatedMoneyText(
+                                amount = CostCalculator.formatYuanCompact(state.wishlistSummary.droppedSavedCents),
+                                numericValue = state.wishlistSummary.droppedSavedCents.toDouble(),
+                                amountSize = 22.sp,
+                                symbolSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.green,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Unified Chart Card: 支出趋势 (月度 | 分类)
+        item(key = "chart_card") {
+            val purchaseBarColor = if (palette.isVintage) palette.stampBandColors.first() else palette.accent
+            val maintBarColor = palette.amber
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                IosSectionHeader(title = "支出趋势")
+                IosCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = EverthingDimens.ItemCardRadius,
+                    contentPadding = PaddingValues(16.dp),
+                    role = IosCardRole.GROUPED,
+                ) {
+                    IosSlidingSegmentedControl(
+                        items = listOf("月度", "分类"),
+                        selectedIndex = chartTab,
+                        onSelect = { chartTab = it },
+                        height = 38.dp,
+                    )
+
+                    Spacer(Modifier.height(16.dp))
+
+                    AnimatedContent(
+                        targetState = chartTab,
+                        transitionSpec = {
+                            EverthingMotion.sheetStepTransition(
+                                forward = targetState > initialState,
+                                isVintage = palette.isVintage,
+                            )
+                        },
+                        label = "chartContent",
+                    ) { tab ->
+                        if (tab == 0) {
+                            InteractiveMonthlyChart(
+                                data = state.monthlySpends,
+                                hasPlayedEntry = hasPlayedChartEntry,
+                                onEntryPlayed = onChartEntryPlayed,
+                            )
+                        } else {
+                            if (state.categorySpends.isEmpty()) {
+                                Text(
+                                    text = "还没有分类开销，录入物品后将在此按分类统计",
+                                    fontSize = 13.sp,
+                                    color = palette.textSecondary,
+                                    modifier = Modifier.padding(vertical = 20.dp),
+                                )
+                            } else {
+                                val maxTotal = state.categorySpends.maxOf { it.totalCents }.coerceAtLeast(1L)
+                                val totalAllCategories = remember(state.categorySpends) {
+                                    state.categorySpends.sumOf { it.totalCents }.coerceAtLeast(1L)
+                                }
+                                val hasAnyMaintenance = remember(state.categorySpends) {
+                                    state.categorySpends.any { it.maintenanceCents > 0L }
+                                }
+                                var expandedCategoryId by remember { mutableStateOf<Long?>(null) }
+                                val categoryProgress = remember(state.categorySpends) { Animatable(0f) }
+                                LaunchedEffect(state.categorySpends) {
+                                    categoryProgress.snapTo(0f)
+                                    categoryProgress.animateTo(
+                                        targetValue = 1f,
+                                        animationSpec = EverthingMotion.chartGrowthTween(isVintage = palette.isVintage),
                                     )
                                 }
-                                state.categorySpends.forEach { cs ->
-                                    CategorySpendRow(
-                                        spend = cs,
-                                        maxTotalCents = maxTotal,
-                                        totalAllCents = totalAllCategories,
-                                        progressProvider = { categoryProgress.value },
-                                        purchaseColor = palette.accent,
-                                        maintenanceColor = palette.amber,
-                                        trackColor = palette.secondaryContainer,
-                                        expanded = expandedCategoryId == cs.category.id,
-                                        onToggleExpand = {
-                                            expandedCategoryId = if (expandedCategoryId == cs.category.id) null else cs.category.id
-                                        },
-                                    )
+                                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                                    if (hasAnyMaintenance) {
+                                        ChartLegendRow(
+                                            purchaseColor = purchaseBarColor,
+                                            maintenanceColor = maintBarColor,
+                                        )
+                                    }
+                                    state.categorySpends.forEach { cs ->
+                                        CategorySpendRow(
+                                            spend = cs,
+                                            maxTotalCents = maxTotal,
+                                            totalAllCents = totalAllCategories,
+                                            progressProvider = { categoryProgress.value },
+                                            purchaseColor = purchaseBarColor,
+                                            maintenanceColor = maintBarColor,
+                                            trackColor = palette.secondaryContainer,
+                                            expanded = expandedCategoryId == cs.category.id,
+                                            onToggleExpand = {
+                                                expandedCategoryId = if (expandedCategoryId == cs.category.id) null else cs.category.id
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -312,58 +366,33 @@ fun TrendsScreen(
         // Lineage Ledger Card (shown when >= 2 gen chains or auto-detected suggestions exist)
         if (state.lineageChains.isNotEmpty() || state.lineageSuggestions.isNotEmpty()) {
             item(key = "lineage_ledger") {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "换代账本",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = palette.textSecondary,
-                        )
-                        if (state.lineageSuggestions.isNotEmpty()) {
-                            Text(
-                                text = "${state.lineageSuggestions.size} 组可串联",
-                                fontSize = 12.sp,
-                                color = palette.signal,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                            )
-                        }
-                    }
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    IosSectionHeader(
+                        title = "换代账本",
+                        trailing = {
+                            if (state.lineageSuggestions.isNotEmpty()) {
+                                Text(
+                                    text = "${state.lineageSuggestions.size} 组可串联",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.signal,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                            }
+                        },
+                    )
                     if (state.lineageChains.isNotEmpty()) {
                         IosCard(
                             modifier = Modifier.fillMaxWidth(),
                             cornerRadius = EverthingDimens.ItemCardRadius,
-                            contentPadding = PaddingValues(16.dp),
+                            contentPadding = PaddingValues(0.dp),
+                            role = IosCardRole.GROUPED,
                         ) {
                             state.lineageChains.forEachIndexed { idx, chain ->
-                                if (idx > 0) {
-                                    Spacer(Modifier.height(8.dp))
-                                    HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
-                                    Spacer(Modifier.height(8.dp))
-                                }
-                                val isExpanded = chain.rootId in activeExpandedRoots
-                                LineageLedgerBlock(
+                                if (idx > 0) IosGroupedDivider()
+                                LineageLedgerIndexRow(
                                     chain = chain,
-                                    isExpanded = isExpanded,
-                                    onToggleExpand = {
-                                        if (onToggleChainRoot != null) {
-                                            onToggleChainRoot(chain.rootId)
-                                        } else {
-                                            localExpandedRoots = if (isExpanded) {
-                                                localExpandedRoots - chain.rootId
-                                            } else {
-                                                localExpandedRoots + chain.rootId
-                                            }
-                                        }
-                                    },
-                                    onItemClick = onItemClick,
-                                    onManageChain = { managingChain = chain },
+                                    onClick = { inspectingChain = chain },
                                 )
                             }
                         }
@@ -485,11 +514,14 @@ fun TrendsScreen(
 
         // Rankings Card: 最值好物 | 后续支出榜
         item(key = "rankings") {
-            IosCard(
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = EverthingDimens.ItemCardRadius,
-                contentPadding = PaddingValues(16.dp),
-            ) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                IosSectionHeader(title = "资产榜单")
+                IosCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = EverthingDimens.ItemCardRadius,
+                    contentPadding = PaddingValues(16.dp),
+                    role = IosCardRole.GROUPED,
+                ) {
                 IosSlidingSegmentedControl(
                     items = listOf("最值好物", "后续支出榜"),
                     selectedIndex = rankingTab,
@@ -594,22 +626,34 @@ fun TrendsScreen(
                     }
                 }
             }
+            }
         }
+        }
+
+        StatusBarFadeOverlay(modifier = Modifier.align(Alignment.TopCenter))
     }
 
-    managingChain?.let { chain ->
-        ManageLineageChainSheet(
-            chain = chain,
-            onUnlinkNode = { node ->
-                onUnlinkItemFromLineage(node)
-                managingChain = null
-            },
-            onDissolveChain = { restoreRetired ->
-                onDissolveLineageChain(chain, restoreRetired)
-                managingChain = null
-            },
-            onDismiss = { managingChain = null },
-        )
+    inspectingChain?.let { chain ->
+        val chainMemberIds = remember(chain) { chain.items.map { it.item.id }.toSet() }
+        val freshChain = state.lineageChains.firstOrNull { it.rootId == chain.rootId }
+            ?: state.lineageChains.firstOrNull { c -> c.items.any { it.item.id in chainMemberIds } }
+        if (freshChain == null) {
+            inspectingChain = null
+        } else {
+            if (freshChain.rootId != chain.rootId) {
+                LaunchedEffect(freshChain.rootId) { inspectingChain = freshChain }
+            }
+            LineageChainDetailSheet(
+                chain = freshChain,
+                onItemClick = onItemClick,
+                onUnlinkNode = { node -> onUnlinkItemFromLineage(node) },
+                onDissolveChain = { restoreRetired ->
+                    onDissolveLineageChain(freshChain, restoreRetired)
+                    inspectingChain = null
+                },
+                onDismiss = { inspectingChain = null },
+            )
+        }
     }
 
     confirmingSuggestion?.let { suggestion ->
@@ -749,10 +793,22 @@ private fun InteractiveMonthlyChart(
             }
         }
 
+        val hasAnySpend = remember(data) { data.any { it.totalCents > 0L } }
+        val purchaseBarColor = if (palette.isVintage) palette.stampBandColors.first() else palette.accent
+        if (!hasAnySpend) {
+            Text(
+                text = "暂无月度支出记录，录入物品后将在此展示趋势",
+                fontSize = 13.sp,
+                color = palette.textSecondary,
+                modifier = Modifier.padding(vertical = 20.dp),
+            )
+            return
+        }
+
         if (hasAnyMaintenance) {
             Spacer(Modifier.height(10.dp))
             ChartLegendRow(
-                purchaseColor = palette.accent,
+                purchaseColor = purchaseBarColor,
                 maintenanceColor = palette.amber,
             )
         }
@@ -760,11 +816,19 @@ private fun InteractiveMonthlyChart(
         Spacer(Modifier.height(16.dp))
 
         // Interactive Canvas Bar Chart: tap OR horizontal scrub across bars (with persistent peak guide label)
-        Box(modifier = Modifier.fillMaxWidth()) {
+        val chartSummaryDescription = selectedMonth?.let {
+            "月度支出趋势图，当前选中 ${it.yearMonthLabel}，支出 ¥${CostCalculator.formatYuanCompact(it.totalCents)}"
+        } ?: "月度支出趋势图"
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .systemGestureExclusion()
+                .semantics { contentDescription = chartSummaryDescription },
+        ) {
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(136.dp)
+                    .height(156.dp)
                     .pointerInput(data) {
                         detectTapGestures { offset ->
                             if (data.isEmpty()) return@detectTapGestures
@@ -812,20 +876,29 @@ private fun InteractiveMonthlyChart(
 
                 data.forEachIndexed { idx, item ->
                     val cx = slotW * idx + (slotW - barW) / 2f
+                    val unselectedAlpha = 0.56f
                     val barAlpha = when {
-                        idx == selectedIdx -> 0.22f + (1f - 0.22f) * selT
-                        idx == prevSelectedIdx -> 1f - (1f - 0.22f) * selT
-                        else -> 0.22f
+                        idx == selectedIdx -> unselectedAlpha + (1f - unselectedAlpha) * selT
+                        idx == prevSelectedIdx -> 1f - (1f - unselectedAlpha) * selT
+                        else -> unselectedAlpha
                     }
                     val totalRatio = item.totalCents.toFloat() / maxVal.toFloat()
 
                     if (totalRatio > 0f) {
-                        val totalH = (h * totalRatio * progress).coerceAtLeast(6.dp.toPx())
+                        val hasBoth = item.purchaseCents > 0L && item.maintenanceCents > 0L
+                        val minTotalH = if (hasBoth) 9.dp.toPx() else 6.dp.toPx()
+                        val totalH = (h * totalRatio * progress).coerceAtLeast(minTotalH)
                         val topY = h - totalH
-                        val purchaseH = totalH * (item.purchaseCents.toFloat() / item.totalCents.toFloat())
-                        val maintH = totalH - purchaseH
+                        val minSegH = 2.8.dp.toPx()
+                        val purchaseH = when {
+                            item.purchaseCents <= 0L -> 0f
+                            item.maintenanceCents <= 0L -> totalH
+                            else -> (totalH * (item.purchaseCents.toFloat() / item.totalCents.toFloat()))
+                                .coerceIn(minSegH, totalH - minSegH)
+                        }
+                        val maintH = if (item.maintenanceCents <= 0L) 0f else (totalH - purchaseH)
 
-                        // Unified outer rounded path so purchase & maintenance join seamlessly
+                        // Unified outer rounded path: skip stencil clipPath when bar is single-color
                         barClipPath.reset()
                         barClipPath.addRoundRect(
                             RoundRect(
@@ -836,20 +909,36 @@ private fun InteractiveMonthlyChart(
                                 bottomRight = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
                             )
                         )
-                        clipPath(barClipPath) {
-                            if (purchaseH > 0f) {
-                                drawRect(
-                                    color = palette.accent.copy(alpha = barAlpha),
-                                    topLeft = Offset(cx, h - purchaseH),
-                                    size = Size(barW, purchaseH + 1f),
+                        when {
+                            purchaseH > 0f && maintH <= 0f -> {
+                                drawPath(
+                                    path = barClipPath,
+                                    color = purchaseBarColor.copy(alpha = barAlpha),
                                 )
                             }
-                            if (maintH > 0f) {
-                                drawRect(
+                            maintH > 0f && purchaseH <= 0f -> {
+                                drawPath(
+                                    path = barClipPath,
                                     color = palette.amber.copy(alpha = barAlpha),
-                                    topLeft = Offset(cx, topY),
-                                    size = Size(barW, maintH + 1f),
                                 )
+                            }
+                            else -> {
+                                clipPath(barClipPath) {
+                                    if (purchaseH > 0f) {
+                                        drawRect(
+                                            color = purchaseBarColor.copy(alpha = barAlpha),
+                                            topLeft = Offset(cx, h - purchaseH),
+                                            size = Size(barW, purchaseH + 1f),
+                                        )
+                                    }
+                                    if (maintH > 0f) {
+                                        drawRect(
+                                            color = palette.amber.copy(alpha = barAlpha),
+                                            topLeft = Offset(cx, topY),
+                                            size = Size(barW, maintH + 1f),
+                                        )
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -863,7 +952,7 @@ private fun InteractiveMonthlyChart(
                 }
             }
             if (peakLabel.isNotEmpty()) {
-                val axisColor = palette.textTertiary.copy(alpha = 0.72f)
+                val axisColor = palette.textSecondary.copy(alpha = 0.85f)
                 Text(
                     text = peakLabel,
                     fontSize = 10.sp,
@@ -896,6 +985,10 @@ private fun InteractiveMonthlyChart(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(6.dp))
+                        .semantics(mergeDescendants = true) {
+                            selected = isSelected
+                            contentDescription = "${item.yearMonthLabel}，支出 ¥${CostCalculator.formatYuanCompact(item.totalCents)}"
+                        }
                         .clickable {
                             if (idx != selectedIdx) {
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -978,9 +1071,11 @@ private fun CategorySpendRow(
     onToggleExpand: () -> Unit = {},
 ) {
     val palette = LocalEverthingPalette.current
-    val totalFraction = (spend.totalCents.toFloat() / maxTotalCents.toFloat()).coerceIn(0.04f, 1f)
+    val totalFraction = (spend.totalCents.toFloat() / maxTotalCents.toFloat()).coerceIn(0f, 1f)
     val purchaseFraction = (spend.purchaseCents.toFloat() / spend.totalCents.toFloat()).coerceIn(0f, 1f)
-    val sharePct = ((spend.totalCents.toDouble() / totalAllCents.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+    val rawPct = (spend.totalCents.toDouble() / totalAllCents.toDouble()) * 100.0
+    val roundedPct = kotlin.math.round(rawPct).toInt().coerceIn(0, 100)
+    val sharePctLabel = if (spend.totalCents > 0L && roundedPct == 0) "<1%" else "$roundedPct%"
 
     Column(
         modifier = Modifier
@@ -1001,39 +1096,46 @@ private fun CategorySpendRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.widthIn(min = 56.dp, max = 88.dp),
             )
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .height(8.dp)
                     .clip(CircleShape)
                     .background(trackColor),
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth(totalFraction)
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-                            scaleX = progressProvider().coerceIn(0f, 1f)
+                val barWidth = if (spend.totalCents > 0L) {
+                    (maxWidth * totalFraction).coerceAtLeast(8.dp)
+                } else {
+                    0.dp
+                }
+                if (barWidth > 0.dp) {
+                    Row(
+                        modifier = Modifier
+                            .width(barWidth)
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                                scaleX = progressProvider().coerceIn(0f, 1f)
+                            }
+                            .clip(CircleShape),
+                    ) {
+                        if (purchaseFraction > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(purchaseFraction)
+                                    .fillMaxSize()
+                                    .background(purchaseColor)
+                            )
                         }
-                        .clip(CircleShape),
-                ) {
-                    if (purchaseFraction > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .weight(purchaseFraction)
-                                .fillMaxSize()
-                                .background(purchaseColor)
-                        )
-                    }
-                    val maintFraction = 1f - purchaseFraction
-                    if (maintFraction > 0.001f) {
-                        Box(
-                            modifier = Modifier
-                                .weight(maintFraction)
-                                .fillMaxSize()
-                                .background(maintenanceColor)
-                        )
+                        val maintFraction = 1f - purchaseFraction
+                        if (maintFraction > 0.001f) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(maintFraction)
+                                    .fillMaxSize()
+                                    .background(maintenanceColor)
+                            )
+                        }
                     }
                 }
             }
@@ -1049,14 +1151,14 @@ private fun CategorySpendRow(
                 modifier = Modifier.widthIn(min = 72.dp),
             )
             Text(
-                text = "$sharePct%",
+                text = sharePctLabel,
                 fontSize = 11.sp,
                 color = palette.textTertiary,
                 maxLines = 1,
                 softWrap = false,
                 textAlign = TextAlign.End,
                 style = TextStyle(fontFeatureSettings = "tnum"),
-                modifier = Modifier.width(32.dp),
+                modifier = Modifier.width(36.dp),
             )
         }
         AnimatedVisibility(
@@ -1070,7 +1172,7 @@ private fun CategorySpendRow(
                 ""
             }
             Text(
-                text = "共 ${spend.itemCount} 件 · 占 $sharePct% · 购入 ¥${CostCalculator.formatYuanCompact(spend.purchaseCents)}$maintPart",
+                text = "共 ${spend.itemCount} 件 · 占 $sharePctLabel · 购入 ¥${CostCalculator.formatYuanCompact(spend.purchaseCents)}$maintPart",
                 fontSize = 11.sp,
                 color = palette.textSecondary,
                 style = TextStyle(fontFeatureSettings = "tnum"),
@@ -1079,430 +1181,6 @@ private fun CategorySpendRow(
                     .padding(top = 6.dp, bottom = 2.dp),
                 textAlign = TextAlign.End,
             )
-        }
-    }
-}
-
-@Composable
-private fun LineageLedgerBlock(
-    chain: LineageChain,
-    isExpanded: Boolean,
-    onToggleExpand: () -> Unit,
-    onItemClick: (ItemWithDetails) -> Unit,
-    onManageChain: () -> Unit,
-) {
-    val palette = LocalEverthingPalette.current
-    val haptic = LocalHapticFeedback.current
-    val resaleTextColor = palette.green
-    val chevronRotationState = animateFloatAsState(
-        targetValue = if (isExpanded) 180f else 0f,
-        animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
-        label = "lineageChevronRot",
-    )
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        // Crisp 2-line summary row with compact MoneyText
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(12.dp))
-                .clickable {
-                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    onToggleExpand()
-                }
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(
-                    text = chain.displayTitle,
-                    fontSize = 15.sp,
-                    lineHeight = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "年均 ¥${CostCalculator.formatYuanDoubleCompact(chain.annualCostCents)}",
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    color = palette.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(fontFeatureSettings = "tnum"),
-                )
-            }
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                MoneyText(
-                    amount = CostCalculator.formatYuanCompact(chain.totalNetCostCents),
-                    amountSize = 16.sp,
-                    symbolSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.textPrimary,
-                )
-                if (chain.totalResaleCents > 0L) {
-                    Text(
-                        text = "回血 ¥${CostCalculator.formatYuanCompact(chain.totalResaleCents)}",
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = resaleTextColor,
-                        maxLines = 1,
-                        softWrap = false,
-                        textAlign = TextAlign.End,
-                        style = TextStyle(fontFeatureSettings = "tnum"),
-                    )
-                }
-            }
-            Spacer(Modifier.width(6.dp))
-            Icon(
-                imageVector = IosIcons.ChevronDown,
-                contentDescription = if (isExpanded) "收起换代明细" else "展开换代明细",
-                tint = palette.textTertiary.copy(alpha = 0.72f),
-                modifier = Modifier
-                    .size(14.dp)
-                    .graphicsLayer { rotationZ = chevronRotationState.value },
-            )
-        }
-
-        AnimatedVisibility(
-            visible = isExpanded,
-            enter = EverthingMotion.expandVertical(isVintage = palette.isVintage),
-            exit = EverthingMotion.shrinkVertical(isVintage = palette.isVintage),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 2.dp),
-            ) {
-                HorizontalDivider(
-                    thickness = 0.5.dp,
-                    color = palette.hairline,
-                    modifier = Modifier.padding(bottom = 8.dp),
-                )
-
-                val timelineLineColor = palette.textTertiary.copy(alpha = 0.35f)
-                val inactiveDotStrokeColor = palette.textTertiary.copy(alpha = 0.65f)
-                chain.items.forEachIndexed { idx, node ->
-                    val isLast = idx == chain.items.lastIndex
-                    val isActive = node.status == ItemStatus.ACTIVE
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .drawBehind {
-                                val cx = 9.dp.toPx()
-                                val dotY = 8.dp.toPx() + 10.dp.toPx()
-                                val strokeW = 1.5.dp.toPx()
-                                val activeR = 3.5.dp.toPx()
-                                val inactiveR = 3.dp.toPx()
-                                val lineGap = if (isActive) activeR else inactiveR + strokeW / 2f
-                                if (idx > 0) {
-                                    drawLine(
-                                        color = timelineLineColor,
-                                        start = Offset(cx, -0.5f),
-                                        end = Offset(cx, (dotY - lineGap).coerceAtLeast(0f)),
-                                        strokeWidth = strokeW,
-                                    )
-                                }
-                                if (!isLast) {
-                                    drawLine(
-                                        color = timelineLineColor,
-                                        start = Offset(cx, (dotY + lineGap).coerceAtMost(size.height)),
-                                        end = Offset(cx, size.height + 0.5f),
-                                        strokeWidth = strokeW,
-                                    )
-                                }
-                                if (isActive) {
-                                    drawCircle(
-                                        color = palette.accent.copy(alpha = 0.14f),
-                                        radius = 6.dp.toPx(),
-                                        center = Offset(cx, dotY),
-                                    )
-                                    drawCircle(
-                                        color = palette.accent,
-                                        radius = activeR,
-                                        center = Offset(cx, dotY),
-                                    )
-                                } else {
-                                    drawCircle(
-                                        color = inactiveDotStrokeColor,
-                                        radius = inactiveR,
-                                        center = Offset(cx, dotY),
-                                        style = Stroke(width = strokeW),
-                                    )
-                                }
-                            }
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onItemClick(node) }
-                            .padding(start = 24.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(3.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Text(
-                                    text = node.item.name,
-                                    fontSize = 14.sp,
-                                    lineHeight = 20.sp,
-                                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = palette.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                if (isActive) {
-                                    Text(
-                                        text = "服役中",
-                                        fontSize = 11.sp,
-                                        lineHeight = 14.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = palette.green,
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(palette.greenTint)
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                                    )
-                                }
-                            }
-                            val usagePart = if (node.calcMode == CalcMode.BY_COUNT) {
-                                if (node.breakdown.useCount > 0) "${node.breakdown.useCount} 次" else "尚未使用"
-                            } else {
-                                "${node.breakdown.serviceDays} 天"
-                            }
-                            val statusOrResalePart = when {
-                                node.item.resalePrice > 0L -> " · 售出 ¥${CostCalculator.formatYuanCompact(node.item.resalePrice)}"
-                                !isActive -> " · ${node.status.label}"
-                                else -> ""
-                            }
-                            Text(
-                                text = "$usagePart$statusOrResalePart",
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
-                                color = palette.textSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                            )
-                        }
-                        Column(
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            MoneyText(
-                                amount = CostCalculator.formatYuanCompact(node.item.purchasePrice),
-                                amountSize = 14.sp,
-                                symbolSize = 10.sp,
-                                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                                color = palette.textPrimary,
-                            )
-                            node.breakdown.unitCostCents?.let { unit ->
-                                val suffix = if (node.calcMode == CalcMode.BY_DAY) "/天" else "/次"
-                                Text(
-                                    text = "¥${CostCalculator.formatYuanDoubleCompact(unit)}$suffix",
-                                    fontSize = 11.sp,
-                                    lineHeight = 15.sp,
-                                    color = palette.textTertiary,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    textAlign = TextAlign.End,
-                                    style = TextStyle(fontFeatureSettings = "tnum"),
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    Text(
-                        text = "管理 / 解除换代",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.textTertiary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onManageChain)
-                            .padding(horizontal = 8.dp, vertical = 5.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ManageLineageChainSheet(
-    chain: LineageChain,
-    onUnlinkNode: (ItemWithDetails) -> Unit,
-    onDissolveChain: (Boolean) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val palette = LocalEverthingPalette.current
-    val hasRetired = remember(chain) { chain.items.any { it.status == ItemStatus.RETIRED } }
-    var restoreRetiredToActive by remember(chain) { mutableStateOf(false) }
-
-    IosModalSheet(
-        onDismissRequest = onDismiss,
-        containerColor = palette.background,
-    ) {
-        val dismissAnd = LocalIosSheetDismiss.current ?: { it() }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp)
-                .padding(bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "管理「${chain.displayTitle}」换代链",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textPrimary,
-                )
-                Text(
-                    text = "以下操作仅解除换代关联，不会删除任何物品记录。",
-                    fontSize = 13.sp,
-                    color = palette.textSecondary,
-                )
-            }
-
-            IosCard(
-                modifier = Modifier.fillMaxWidth(),
-                cornerRadius = EverthingDimens.SheetCardRadius,
-                contentPadding = PaddingValues(0.dp),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 260.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    chain.items.forEachIndexed { idx, node ->
-                        if (idx > 0) IosGroupedDivider()
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .padding(end = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
-                            ) {
-                                Text(
-                                    text = "第 ${idx + 1} 代 · ${node.item.name}",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = palette.textPrimary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = "${CostCalculator.formatEpochDay(node.item.purchaseDate)} · ${node.status.label}",
-                                    fontSize = 12.sp,
-                                    color = palette.textSecondary,
-                                    style = TextStyle(fontFeatureSettings = "tnum"),
-                                )
-                            }
-                            Text(
-                                text = "移出",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = palette.red,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(palette.redTint)
-                                    .clickable {
-                                        dismissAnd { onUnlinkNode(node) }
-                                    }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (hasRetired) {
-                IosCard(
-                    modifier = Modifier.fillMaxWidth(),
-                    cornerRadius = EverthingDimens.SheetCardRadius,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = "将已退役旧物恢复为服役中",
-                                fontSize = 14.sp,
-                                color = palette.textPrimary,
-                            )
-                            Text(
-                                text = "解散时一并恢复因误合并而被退役的物品",
-                                fontSize = 12.sp,
-                                color = palette.textSecondary,
-                            )
-                        }
-                        IosSwitch(
-                            checked = restoreRetiredToActive,
-                            onCheckedChange = { restoreRetiredToActive = it },
-                        )
-                    }
-                }
-            }
-
-            Button(
-                onClick = { dismissAnd { onDissolveChain(restoreRetiredToActive) } },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                shape = RoundedCornerShape(if (palette.isVintage) 10.dp else 14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = palette.redTint,
-                    contentColor = palette.red,
-                ),
-            ) {
-                Text(
-                    text = "解散整条换代链",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
         }
     }
 }
