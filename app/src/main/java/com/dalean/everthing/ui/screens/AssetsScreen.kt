@@ -173,12 +173,12 @@ fun AssetsScreen(
                         .statusBarsPadding()
                         .padding(top = 12.dp),
                     cornerRadius = EverthingDimens.HeroCardRadius,
-                    contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 40.dp),
+                            .heightIn(min = 32.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -188,7 +188,7 @@ fun AssetsScreen(
                             fontWeight = FontWeight.Medium,
                             color = palette.textSecondary,
                         )
-                        val actionBtnSize = if (palette.isVintage) 38.dp else 40.dp
+                        val actionBtnSize = if (palette.isVintage) 34.dp else 36.dp
                         val vintageCircleBorder = if (palette.isVintage) {
                             Modifier.border(0.8.dp, palette.frameBorderOuter, CircleShape)
                         } else {
@@ -207,26 +207,26 @@ fun AssetsScreen(
                                 imageVector = IosIcons.Search,
                                 contentDescription = "搜索",
                                 tint = palette.textSecondary,
-                                modifier = Modifier.size(18.dp),
+                                modifier = Modifier.size(17.dp),
                             )
                         }
                     }
-                    Spacer(Modifier.size(6.dp))
+                    Spacer(Modifier.size(2.dp))
                     AnimatedMoneyText(
                         amount = CostCalculator.formatYuanDoubleCompact(state.assetSummary.activeDailyCostCents),
                         suffix = "/天",
                         numericValue = state.assetSummary.activeDailyCostCents,
-                        amountSize = 36.sp,
-                        symbolSize = 21.sp,
-                        suffixSize = 14.sp,
+                        amountSize = 32.sp,
+                        symbolSize = 19.sp,
+                        suffixSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
                     )
-                    Spacer(Modifier.size(14.dp))
+                    Spacer(Modifier.size(10.dp))
                     IosSlidingSegmentedControl(
                         segmentedItems = statusItems,
                         selectedIndex = selectedIdx,
                         onSelect = { idx -> onToggleStatus(statuses[idx]) },
-                        height = 38.dp,
+                        height = 34.dp,
                     )
                 }
 
@@ -761,7 +761,7 @@ private fun VintageAssetStampCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 14.dp, end = 14.dp, top = 46.dp, bottom = 9.dp)
+                .padding(start = 14.dp, end = 14.dp, top = 38.dp, bottom = 9.dp)
                 .semantics(mergeDescendants = true) {},
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -776,10 +776,10 @@ private fun VintageAssetStampCard(
                 if (isRealPhoto) {
                     Box(
                         modifier = Modifier
-                            .size(66.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(78.dp)
+                            .clip(RoundedCornerShape(11.dp))
                             .background(palette.secondaryContainer.copy(alpha = 0.4f))
-                            .border(0.6.dp, palette.hairline, RoundedCornerShape(10.dp)),
+                            .border(0.6.dp, palette.hairline, RoundedCornerShape(11.dp)),
                     ) {
                         AsyncImage(
                             model = model,
@@ -794,7 +794,7 @@ private fun VintageAssetStampCard(
                         model = model,
                         contentDescription = null,
                         modifier = Modifier
-                            .sizeIn(maxWidth = 68.dp, maxHeight = 68.dp)
+                            .sizeIn(maxWidth = 82.dp, maxHeight = 82.dp)
                             .fillMaxSize(),
                         contentScale = ContentScale.Fit,
                         colorFilter = vintageFilter,

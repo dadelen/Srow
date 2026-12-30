@@ -1156,38 +1156,46 @@ internal fun WishlistCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Spacer(Modifier.height(1.dp))
-                    MoneyText(
-                        amount = CostCalculator.formatYuanCompact(entry.wishlist.estimatedPrice),
-                        amountSize = 16.sp,
-                        symbolSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                }
-            }
-            if (entry.status == WishlistStatus.PENDING) {
-                val targetProgress = (entry.addedDays.toFloat() / entry.effectiveCooldownDays.coerceAtLeast(1).toFloat())
-                    .coerceIn(0f, 1f)
-                val animatedProgress by animateFloatAsState(
-                    targetValue = targetProgress,
-                    animationSpec = EverthingMotion.spatialSpring(isVintage = palette.isVintage),
-                    label = "cooldownProgress",
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.5.dp)
-                        .background(palette.secondaryContainer),
-                ) {
-                    if (animatedProgress > 0f) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth(animatedProgress)
-                                .height(2.5.dp)
-                                .background(
-                                    if (entry.isReadyToBuy) palette.green
-                                    else palette.accent.copy(alpha = 0.5f)
-                                ),
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MoneyText(
+                            amount = CostCalculator.formatYuanCompact(entry.wishlist.estimatedPrice),
+                            amountSize = 16.sp,
+                            symbolSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
                         )
+                        if (entry.status == WishlistStatus.PENDING) {
+                            val targetProgress = (entry.addedDays.toFloat() / entry.effectiveCooldownDays.coerceAtLeast(1).toFloat())
+                                .coerceIn(0f, 1f)
+                            val animatedProgress by animateFloatAsState(
+                                targetValue = targetProgress,
+                                animationSpec = EverthingMotion.spatialSpring(isVintage = palette.isVintage),
+                                label = "cooldownProgress",
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .width(64.dp)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.secondaryContainer),
+                            ) {
+                                if (animatedProgress > 0f) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(animatedProgress)
+                                            .fillMaxHeight()
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (entry.isReadyToBuy) palette.green
+                                                else palette.accent.copy(alpha = 0.62f)
+                                            ),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

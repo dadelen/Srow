@@ -1,6 +1,5 @@
 package com.dalean.everthing.ui.components
 
-import android.graphics.BitmapFactory
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -43,23 +42,17 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageShader
-import androidx.compose.ui.graphics.ShaderBrush
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.dalean.everthing.R
 import com.dalean.everthing.ui.theme.EverthingDimens
 import com.dalean.everthing.ui.theme.EverthingMotion
 import com.dalean.everthing.ui.theme.LocalEverthingPalette
@@ -131,17 +124,17 @@ fun LiquidGlassBottomBar(
             .weight(1f)
             .height(EverthingDimens.DockHeight)
             .shadow(
-                elevation = if (isVintage) 8.dp else if (palette.isDark) 12.dp else 10.dp,
+                elevation = if (isVintage) (if (palette.isDark) 6.dp else 4.dp) else if (palette.isDark) 12.dp else 10.dp,
                 shape = CircleShape,
-                ambientColor = if (isVintage) Color(0x243D2E1E) else Color.Black.copy(alpha = 0.08f),
-                spotColor = if (isVintage) Color(0x2E3D2E1E) else Color.Black.copy(alpha = 0.12f),
+                ambientColor = Color.Black.copy(alpha = if (isVintage) 0.06f else 0.08f),
+                spotColor = Color.Black.copy(alpha = if (isVintage) 0.09f else 0.12f),
             )
         val dockModifier = when {
             isVintage -> {
                 baseDockModifier
                     .clip(CircleShape)
                     .background(palette.card)
-                    .border(width = 1.dp, color = palette.frameBorderOuter, shape = CircleShape)
+                    .border(width = 0.75.dp, color = palette.frameBorderOuter.copy(alpha = 0.72f), shape = CircleShape)
             }
             backdropActive -> {
                 baseDockModifier
@@ -281,7 +274,7 @@ fun LiquidGlassBottomBar(
             ) {
                 tabs.forEach { tab ->
                     val selected = tab == selectedTab
-                    val activeColor = if (isVintage) palette.stampAccent else palette.textPrimary
+                    val activeColor = palette.textPrimary
                     val contentColor by animateColorAsState(
                         targetValue = if (selected) activeColor else palette.textSecondary,
                         animationSpec = EverthingMotion.effectsTween(160),
@@ -355,10 +348,10 @@ fun LiquidGlassBottomBar(
                 scaleY = s
             }
             .shadow(
-                elevation = if (palette.isDark) 12.dp else 10.dp,
+                elevation = if (isVintage) (if (palette.isDark) 6.dp else 4.dp) else if (palette.isDark) 12.dp else 10.dp,
                 shape = CircleShape,
-                ambientColor = Color.Black.copy(alpha = 0.08f),
-                spotColor = Color.Black.copy(alpha = 0.12f),
+                ambientColor = Color.Black.copy(alpha = if (isVintage) 0.06f else 0.08f),
+                spotColor = Color.Black.copy(alpha = if (isVintage) 0.10f else 0.12f),
             )
         val blackGlassSurface = if (palette.isDark) Color(0xD91A1A1D) else Color(0xDB0E0E10)
         val blackGlassGloss = Brush.verticalGradient(
@@ -376,24 +369,17 @@ fun LiquidGlassBottomBar(
         )
         val fabModifier = when {
             isVintage -> {
-                val context = LocalContext.current
-                val sealRed = palette.stampAccent
-                val sealIvory = Color(0xFFFCFBF7)
-                val grainBrush = remember(context) { VintagePaperBrushCache.get(context) }
+                val terracottaFill = if (palette.isDark) Color(0xFF9A605A) else Color(0xFF8C534E)
+                val ringInk = Color(0xFFFCFBF7).copy(alpha = 0.42f)
                 baseFabModifier
                     .clip(CircleShape)
-                    .background(sealRed)
+                    .background(terracottaFill)
                     .drawBehind {
-                        // Subtle seal-ink grain texture
-                        if (grainBrush != null) {
-                            drawCircle(brush = grainBrush, alpha = 0.20f)
-                        }
-                        // Inner fine warm-ivory ring, preserving outer crimson seal rim
                         val r = size.minDimension / 2f
                         drawCircle(
-                            color = sealIvory.copy(alpha = 0.85f),
+                            color = ringInk,
                             radius = r - 4.2.dp.toPx(),
-                            style = Stroke(width = 1.1.dp.toPx()),
+                            style = Stroke(width = 0.9.dp.toPx()),
                         )
                     }
             }

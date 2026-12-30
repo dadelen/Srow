@@ -78,6 +78,7 @@ import com.dalean.everthing.domain.CostCalculator
 import com.dalean.everthing.domain.LineageCalculator
 import com.dalean.everthing.reminder.ReminderNotifier
 import com.dalean.everthing.ui.MainViewModel
+import com.dalean.everthing.ui.components.AppearanceTransitionHost
 import com.dalean.everthing.ui.components.Haptics
 import com.dalean.everthing.ui.components.IosConfirmSheet
 import com.dalean.everthing.ui.components.IosToastHost
@@ -203,19 +204,21 @@ class MainActivity : ComponentActivity() {
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
 
-            EverthingTheme(
-                themeMode = state.settings.themeMode,
-                appSkin = appSkin,
-            ) {
-                EverthingAppRoot(
-                    viewModel = viewModel,
-                    sharedImageUri = incomingImageUri,
-                    onConsumeSharedImage = { sharedImageUri.value = null },
-                    sharedMultipleImageUris = incomingMultipleUris,
-                    onConsumeSharedMultipleImages = { sharedMultipleImageUris.value = null },
-                    pendingOpenItemId = incomingItemId,
-                    onConsumeOpenItemId = { pendingOpenItemId.value = null },
-                )
+            AppearanceTransitionHost {
+                EverthingTheme(
+                    themeMode = state.settings.themeMode,
+                    appSkin = appSkin,
+                ) {
+                    EverthingAppRoot(
+                        viewModel = viewModel,
+                        sharedImageUri = incomingImageUri,
+                        onConsumeSharedImage = { sharedImageUri.value = null },
+                        sharedMultipleImageUris = incomingMultipleUris,
+                        onConsumeSharedMultipleImages = { sharedMultipleImageUris.value = null },
+                        pendingOpenItemId = incomingItemId,
+                        onConsumeOpenItemId = { pendingOpenItemId.value = null },
+                    )
+                }
             }
         }
     }

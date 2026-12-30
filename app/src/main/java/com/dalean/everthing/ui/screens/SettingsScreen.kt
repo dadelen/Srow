@@ -25,6 +25,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -130,6 +131,7 @@ import com.dalean.everthing.data.model.CategoryEntity
 import com.dalean.everthing.data.model.ThemeMode
 import com.dalean.everthing.ui.MainUiState
 import com.dalean.everthing.ui.components.Haptics
+import com.dalean.everthing.ui.components.LocalAppearanceTransition
 import com.dalean.everthing.ui.components.IosCard
 import com.dalean.everthing.ui.components.IosConfirmSheet
 import com.dalean.everthing.ui.components.IosFormInputRow
@@ -765,6 +767,8 @@ private fun AppearanceSectionCard(
     onSelectThemeMode: (ThemeMode) -> Unit,
 ) {
     val palette = LocalEverthingPalette.current
+    val appearanceTransition = LocalAppearanceTransition.current
+    val systemIsDark = isSystemInDarkTheme()
     val modes = ThemeMode.entries
     val modeItems = remember {
         modes.map { mode ->
@@ -807,7 +811,15 @@ private fun AppearanceSectionCard(
                         skin = skin,
                         isSelected = skin == selectedSkin,
                         isDarkPreview = palette.isDark,
-                        onClick = { onSelectSkin(skin) },
+                        onClick = {
+                            if (skin != selectedSkin) {
+                                if (appearanceTransition != null) {
+                                    appearanceTransition.trigger { onSelectSkin(skin) }
+                                } else {
+                                    onSelectSkin(skin)
+                                }
+                            }
+                        },
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -833,7 +845,26 @@ private fun AppearanceSectionCard(
             IosSlidingSegmentedControl(
                 segmentedItems = modeItems,
                 selectedIndex = modes.indexOf(selectedThemeMode).coerceAtLeast(0),
-                onSelect = { idx -> onSelectThemeMode(modes[idx]) },
+                onSelect = { idx ->
+                    val targetMode = modes[idx]
+                    if (targetMode != selectedThemeMode) {
+                        val currentIsDark = when (selectedThemeMode) {
+                            ThemeMode.SYSTEM -> systemIsDark
+                            ThemeMode.LIGHT -> false
+                            ThemeMode.DARK -> true
+                        }
+                        val targetIsDark = when (targetMode) {
+                            ThemeMode.SYSTEM -> systemIsDark
+                            ThemeMode.LIGHT -> false
+                            ThemeMode.DARK -> true
+                        }
+                        if (appearanceTransition != null && currentIsDark != targetIsDark) {
+                            appearanceTransition.trigger { onSelectThemeMode(targetMode) }
+                        } else {
+                            onSelectThemeMode(targetMode)
+                        }
+                    }
+                },
                 height = 40.dp,
             )
         }

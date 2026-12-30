@@ -701,26 +701,26 @@ fun AddEditScreen(
             ) {
                 if (palette.isVintage) {
                     VintageStampShowcaseFrame(
-                        size = 112.dp,
-                        ornate = false,
+                        size = 132.dp,
+                        ornate = true,
                         accentColor = palette.frameBorderOuter,
                         modifier = Modifier.clickable { showIconPicker = true },
                     ) {
                         ItemThumbnail(
                             imageFile = resolveImage(imagePath),
                             iconKey = iconKey,
-                            size = 78.dp,
-                            cornerRadius = 10.dp,
+                            size = 94.dp,
+                            cornerRadius = 12.dp,
                         )
                     }
                 } else {
                     ItemThumbnail(
                         imageFile = resolveImage(imagePath),
                         iconKey = iconKey,
-                        size = 96.dp,
-                        cornerRadius = 22.dp,
+                        size = 112.dp,
+                        cornerRadius = 24.dp,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(22.dp))
+                            .clip(RoundedCornerShape(24.dp))
                             .clickable { showIconPicker = true },
                     )
                 }

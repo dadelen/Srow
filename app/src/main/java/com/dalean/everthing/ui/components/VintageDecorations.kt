@@ -1163,8 +1163,8 @@ fun VintageDaysPostmarkBadge(
     alertColor: Color = LocalEverthingPalette.current.amber,
     modifier: Modifier = Modifier,
 ) {
-    val diameter = 46.dp
-    val waveExtend = 34.dp
+    val diameter = 39.dp
+    val waveExtend = 28.dp
     Box(
         modifier = modifier
             .width(diameter + waveExtend)
@@ -1179,31 +1179,31 @@ fun VintageDaysPostmarkBadge(
                     val r = (diameter.toPx() * 0.5f) - 1.dp.toPx()
                     val cx = diameter.toPx() * 0.5f
                     val cy = size.height * 0.5f
-                    val innerR = r - 3.dp.toPx()
-                    val jitterPx = 0.32.dp.toPx()
+                    val innerR = r - 2.6.dp.toPx()
+                    val jitterPx = 0.28.dp.toPx()
                     val stampSeed = text.hashCode() xor 0x2F6B
 
-                    val outerStroke = Stroke(width = 1.05.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    val outerRoughStroke = Stroke(width = 0.55.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    val innerStroke = Stroke(width = 0.62.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val outerStroke = Stroke(width = 0.95.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val outerRoughStroke = Stroke(width = 0.50.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val innerStroke = Stroke(width = 0.56.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
 
                     val outerRingPath = buildLetterpressCirclePath(cx, cy, r, jitterPx, 0.04f, stampSeed + 1)
-                    val outerRingRoughPath = buildLetterpressCirclePath(cx + 0.22.dp.toPx(), cy + 0.18.dp.toPx(), r - 0.16.dp.toPx(), jitterPx * 1.25f, 0.18f, stampSeed + 7)
+                    val outerRingRoughPath = buildLetterpressCirclePath(cx + 0.20.dp.toPx(), cy + 0.16.dp.toPx(), r - 0.14.dp.toPx(), jitterPx * 1.25f, 0.18f, stampSeed + 7)
                     val innerRingPath = buildLetterpressCirclePath(cx, cy, innerR, jitterPx * 0.85f, 0.05f, stampSeed + 13)
                     val ringGrains = buildCircleEdgeGrains(
                         cx = cx,
                         cy = cy,
                         radius = r,
-                        spreadPx = 1.2.dp.toPx(),
-                        minRadiusPx = 0.28.dp.toPx(),
-                        maxRadiusPx = 0.62.dp.toPx(),
-                        count = 34,
+                        spreadPx = 1.05.dp.toPx(),
+                        minRadiusPx = 0.25.dp.toPx(),
+                        maxRadiusPx = 0.55.dp.toPx(),
+                        count = 30,
                         seed = stampSeed + 17,
                     )
 
                     val bandHalfH = r * 0.37f
                     val bandChordHalfW = kotlin.math.sqrt((innerR * innerR - bandHalfH * bandHalfH).coerceAtLeast(1f))
-                    val stepPx = 3.2.dp.toPx()
+                    val stepPx = 3.0.dp.toPx()
                     val topBandPath = buildLetterpressLinePath(
                         cx - bandChordHalfW, cy - bandHalfH,
                         cx + bandChordHalfW, cy - bandHalfH,
@@ -1219,8 +1219,8 @@ fun VintageDaysPostmarkBadge(
                     val waveCount = 4
                     val waveStartX = cx + r * 0.82f
                     val waveLen = waveExtend.toPx() + r * 0.14f
-                    val waveAmp = 1.55.dp.toPx()
-                    val waveSpacing = 4.6.dp.toPx()
+                    val waveAmp = 1.3.dp.toPx()
+                    val waveSpacing = 3.9.dp.toPx()
                     val wavePaths = List(waveCount) { idx ->
                         val baseY = cy + (idx - (waveCount - 1) / 2f) * waveSpacing
                         buildLetterpressWavePath(
@@ -1233,16 +1233,16 @@ fun VintageDaysPostmarkBadge(
                             seed = stampSeed + 41 + idx * 13,
                         )
                     }
-                    val waveStroke = Stroke(width = 0.72.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    val waveStroke = Stroke(width = 0.65.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                     val lineInk = inkColor.copy(alpha = inkColor.alpha * 0.64f)
                     val roughLineInk = inkColor.copy(alpha = inkColor.alpha * 0.32f)
                     val softInk = inkColor.copy(alpha = inkColor.alpha * 0.42f)
                     val waveInk = inkColor.copy(alpha = inkColor.alpha * 0.30f)
                     val dotYOffset = bandHalfH + (innerR - bandHalfH) * 0.50f
-                    val dotSideDx = 4.2.dp.toPx()
-                    val centerDotR = 1.05.dp.toPx()
-                    val sideDotR = 0.75.dp.toPx()
-                    val sideDotDy = 0.5.dp.toPx()
+                    val dotSideDx = 3.5.dp.toPx()
+                    val centerDotR = 0.90.dp.toPx()
+                    val sideDotR = 0.65.dp.toPx()
+                    val sideDotDy = 0.42.dp.toPx()
                     val softSideInk = softInk.copy(alpha = softInk.alpha * 0.65f)
                     val topCenterDot = Offset(cx, cy - dotYOffset)
                     val topLeftDot = Offset(cx - dotSideDx, cy - dotYOffset + sideDotDy)
@@ -1294,7 +1294,7 @@ fun VintageDaysPostmarkBadge(
         Box(
             modifier = Modifier
                 .size(diameter)
-                .padding(horizontal = 5.dp),
+                .padding(horizontal = 4.dp),
             contentAlignment = Alignment.Center,
         ) {
             if (animateCount != null) {
@@ -1308,7 +1308,7 @@ fun VintageDaysPostmarkBadge(
                 ) { c ->
                     AutoFitText(
                         text = "${c}次",
-                        fontSize = 11.5.sp,
+                        fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = textInkColor,
                         minScale = 0.68f,
@@ -1318,7 +1318,7 @@ fun VintageDaysPostmarkBadge(
             } else {
                 AutoFitText(
                     text = text,
-                    fontSize = 11.5.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = textInkColor,
                     minScale = 0.68f,
@@ -1394,27 +1394,9 @@ fun VintageTicketPriceRibbon(
                     close()
                 }
                 val ticketSeed = (w.toInt() * 23) xor (h.toInt() * 37) xor ticketColor.hashCode()
-                val insetX = r + 2.4.dp.toPx()
-                val insetY = 2.4.dp.toPx()
-                val innerStroke = Stroke(width = 0.62.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 val shadowColor = Color.Black.copy(alpha = 0.14f)
 
-                val innerPath = if (w > insetX * 2f + 4f && h > insetY * 2f + 2f) {
-                    buildLetterpressRectPath(
-                        left = insetX,
-                        top = insetY,
-                        right = w - insetX,
-                        bottom = h - insetY,
-                        stepPx = 3.6.dp.toPx(),
-                        jitterPx = 0.24.dp.toPx(),
-                        gapChance = 0.03f,
-                        seed = ticketSeed xor 0x29A3,
-                    )
-                } else {
-                    null
-                }
-
-                // Subtle ink-bleed grains clinging along the outer top/bottom edges & inside inner border
+                // Subtle ink-bleed grains clinging along the outer ticket border
                 val outerGrains = buildList {
                     appendSegmentEdgeGrains(
                         out = this,
@@ -1470,23 +1452,6 @@ fun VintageTicketPriceRibbon(
                     )
                 }
 
-                val innerGrains = if (innerPath != null) {
-                    buildRectEdgeGrains(
-                        left = insetX,
-                        top = insetY,
-                        right = w - insetX,
-                        bottom = h - insetY,
-                        spacingPx = 5.dp.toPx(),
-                        spreadPx = 0.75.dp.toPx(),
-                        minRadiusPx = 0.22.dp.toPx(),
-                        maxRadiusPx = 0.44.dp.toPx(),
-                        densityChance = 0.55f,
-                        seed = ticketSeed + 79,
-                    )
-                } else {
-                    emptyList()
-                }
-
                 onDrawBehind {
                     translate(left = 0f, top = 1.dp.toPx()) {
                         drawPath(path = ticketPath, color = shadowColor)
@@ -1504,16 +1469,6 @@ fun VintageTicketPriceRibbon(
                             radius = g.radius,
                             center = g.center,
                         )
-                    }
-                    if (innerPath != null) {
-                        drawPath(path = innerPath, color = innerLineColor, style = innerStroke)
-                        innerGrains.forEach { g ->
-                            drawCircle(
-                                color = innerLineColor.copy(alpha = innerLineColor.alpha * g.alphaScale),
-                                radius = g.radius,
-                                center = g.center,
-                            )
-                        }
                     }
                 }
             }
