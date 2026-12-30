@@ -244,11 +244,19 @@ object ProductClassifier {
         )
     }
 
-    fun resolveCategoryId(groupName: String, categories: List<CategoryEntity>): Long? {
+    fun resolveCategoryId(
+        groupName: String,
+        categories: List<CategoryEntity>,
+        subcategory: String? = null,
+    ): Long? {
         if (categories.isEmpty()) return null
         val canonical = CategoryTaxonomy.canonicalPrimaryName(groupName)
         categories.firstOrNull { it.name == groupName }?.let { return it.id }
         categories.firstOrNull { CategoryTaxonomy.canonicalPrimaryName(it.name) == canonical }?.let { return it.id }
+        val cleanSub = subcategory?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanSub != null) {
+            categories.firstOrNull { cleanSub in CategoryTaxonomy.presetsFor(it) }?.let { return it.id }
+        }
         categories.firstOrNull { it.name.contains(groupName) || groupName.contains(it.name) }
             ?.let { return it.id }
         return null

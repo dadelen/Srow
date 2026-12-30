@@ -377,25 +377,18 @@ fun LiquidGlassBottomBar(
         val fabModifier = when {
             isVintage -> {
                 val context = LocalContext.current
-                val sealRed = Color(0xFFA74738)
-                val sealIvory = Color(0xFFF7F1E5)
-                val grainBrush = remember(context) {
-                    val bmp = BitmapFactory.decodeResource(context.resources, R.drawable.vintage_paper_tile)
-                    if (bmp != null) {
-                        ShaderBrush(ImageShader(bmp.asImageBitmap(), TileMode.Repeated, TileMode.Repeated))
-                    } else {
-                        null
-                    }
-                }
+                val sealRed = palette.stampAccent
+                val sealIvory = Color(0xFFFCFBF7)
+                val grainBrush = remember(context) { VintagePaperBrushCache.get(context) }
                 baseFabModifier
                     .clip(CircleShape)
                     .background(sealRed)
                     .drawBehind {
                         // Subtle seal-ink grain texture
                         if (grainBrush != null) {
-                            drawCircle(brush = grainBrush, alpha = 0.24f)
+                            drawCircle(brush = grainBrush, alpha = 0.20f)
                         }
-                        // Inner fine warm-ivory ring, preserving outer cinnabar red rim
+                        // Inner fine warm-ivory ring, preserving outer crimson seal rim
                         val r = size.minDimension / 2f
                         drawCircle(
                             color = sealIvory.copy(alpha = 0.85f),
@@ -444,7 +437,7 @@ fun LiquidGlassBottomBar(
             Icon(
                 imageVector = IosIcons.Add,
                 contentDescription = "添加",
-                tint = if (isVintage) Color(0xFFF7F1E5) else Color.White,
+                tint = if (isVintage) Color(0xFFFCFBF7) else Color.White,
                 modifier = Modifier.size(26.dp),
             )
         }

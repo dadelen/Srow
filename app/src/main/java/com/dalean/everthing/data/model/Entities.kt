@@ -16,6 +16,7 @@ data class CategoryEntity(
     val name: String,
     val iconKey: String,
     val sortOrder: Int = 0,
+    val subcategories: String? = null,
 )
 
 @Serializable

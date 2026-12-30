@@ -136,6 +136,7 @@ fun AddEditScreen(
     onDiscardImportedImages: (List<String>) -> Unit = {},
     onOpenBatchOcr: (List<Uri>) -> Unit = {},
     onAddCategory: (String, onCreated: (Long) -> Unit) -> Unit,
+    onAddSubcategory: (Long, String) -> Unit = { _, _ -> },
     onSaveAsset: (ItemEntity, ItemStatus?, Long) -> Unit,
     onSaveWishlist: (WishlistItemEntity) -> Unit,
     onClose: () -> Unit,
@@ -1298,6 +1299,7 @@ fun AddEditScreen(
                     onCreated(createdId)
                 }
             },
+            onAddSubcategory = onAddSubcategory,
             onDismiss = { showCategoryPicker = false },
         )
     }

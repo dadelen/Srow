@@ -83,7 +83,6 @@ import com.dalean.everthing.ui.components.ScrollLinkedHeroLayout
 import com.dalean.everthing.ui.components.SegmentedItem
 import com.dalean.everthing.ui.components.StatusPillBadge
 import com.dalean.everthing.ui.components.VintageDaysPostmarkBadge
-import com.dalean.everthing.ui.components.VintagePostmarkWatermark
 import com.dalean.everthing.ui.components.VintageTicketPriceRibbon
 import com.dalean.everthing.ui.components.WrapFlowRow
 import com.dalean.everthing.ui.components.vintageImageColorFilter
@@ -213,26 +212,15 @@ fun AssetsScreen(
                         }
                     }
                     Spacer(Modifier.size(6.dp))
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        AnimatedMoneyText(
-                            amount = CostCalculator.formatYuanDoubleCompact(state.assetSummary.activeDailyCostCents),
-                            suffix = "/天",
-                            numericValue = state.assetSummary.activeDailyCostCents,
-                            amountSize = 36.sp,
-                            symbolSize = 21.sp,
-                            suffixSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        if (palette.isVintage) {
-                            VintagePostmarkWatermark(
-                                modifier = Modifier
-                                    .align(Alignment.CenterEnd)
-                                    .size(width = 112.dp, height = 56.dp),
-                                waveOnLeft = true,
-                                rotationDegrees = -4f,
-                            )
-                        }
-                    }
+                    AnimatedMoneyText(
+                        amount = CostCalculator.formatYuanDoubleCompact(state.assetSummary.activeDailyCostCents),
+                        suffix = "/天",
+                        numericValue = state.assetSummary.activeDailyCostCents,
+                        amountSize = 36.sp,
+                        symbolSize = 21.sp,
+                        suffixSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
                     Spacer(Modifier.size(14.dp))
                     IosSlidingSegmentedControl(
                         segmentedItems = statusItems,
@@ -693,15 +681,17 @@ private fun VintageAssetStampCard(
         ItemIconCatalog.assetUriFor(detail.item.iconKey)
     }
     val bands = palette.stampBandColors
-    val ticketColor = bands[((detail.item.id.toInt() and 0x7FFFFFFF) % bands.size)].copy(
-        alpha = if (isArchived) 0.86f else 1f,
-    )
-    val ticketTextColor = Color(0xFFFAF6EC).copy(alpha = if (isArchived) 0.90f else 1f)
-    // Authentic sepia/brown letterpress ink for borders & circular postmark
-    val pressInkColor = if (palette.isDark) {
-        Color(0xFFCBB89E).copy(alpha = if (isArchived) 0.72f else 0.92f)
+    val ticketColor = if (isArchived) {
+        if (palette.isDark) Color(0xFF4A4641) else Color(0xFF78736B)
     } else {
-        Color(0xFF634C38).copy(alpha = if (isArchived) 0.72f else 0.92f)
+        bands[((detail.item.id.toInt() and 0x7FFFFFFF) % bands.size)]
+    }
+    val ticketTextColor = Color(0xFFFCFBF7)
+    // Soft aged-sepia letterpress ink for borders & circular postmark
+    val pressInkColor = if (palette.isDark) {
+        Color(0xFFCBB89E).copy(alpha = if (isArchived) 0.55f else 0.74f)
+    } else {
+        Color(0xFF7D6955).copy(alpha = if (isArchived) 0.56f else 0.76f)
     }
     val interactionSource = remember { MutableInteractionSource() }
     val progressText = if (detail.calcMode == CalcMode.BY_COUNT) {

@@ -21,7 +21,11 @@ object ItemAutoMatcher {
         val result = ProductClassifier.classify(itemName)
         if (!result.shouldAutoClassify) return null
         val best = result.best ?: return null
-        val categoryId = ProductClassifier.resolveCategoryId(best.primaryCategory, categories)
+        val categoryId = ProductClassifier.resolveCategoryId(
+            groupName = best.primaryCategory,
+            categories = categories,
+            subcategory = best.subcategory,
+        )
         return AutoMatchResult(
             iconKey = best.iconKey,
             categoryId = categoryId,

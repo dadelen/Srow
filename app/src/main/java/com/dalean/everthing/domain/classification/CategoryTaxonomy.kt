@@ -1,5 +1,8 @@
 package com.dalean.everthing.domain.classification
 
+import com.dalean.everthing.data.model.CategoryEntity
+import com.dalean.everthing.data.model.SpecTagCodec
+
 /**
  * Single source of truth for the 8 mutually-exclusive primary categories
  * and their standard second-level subcategories.
@@ -85,6 +88,14 @@ object CategoryTaxonomy {
         return presetsByPrimary[categoryName]
             ?: presetsByPrimary[canonicalPrimaryName(categoryName)]
             ?: emptyList()
+    }
+
+    fun presetsFor(category: CategoryEntity): List<String> {
+        val custom = category.subcategories
+        if (custom != null) {
+            return SpecTagCodec.decode(custom)
+        }
+        return presetsFor(category.name)
     }
 
     fun primaryCategoryForSubcategory(subcategory: String): String? =

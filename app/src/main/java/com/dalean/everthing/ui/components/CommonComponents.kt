@@ -31,6 +31,7 @@ import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -55,15 +56,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items as lazyRowItems
+import androidx.compose.foundation.lazy.itemsIndexed as lazyColItemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -86,6 +90,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -95,7 +100,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -103,6 +110,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -168,7 +177,10 @@ import com.dalean.everthing.ui.theme.EverthingMotion
 import com.dalean.everthing.ui.theme.LocalEverthingPalette
 import com.dalean.everthing.ui.theme.iosPressScale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.LocalDate
@@ -602,11 +614,12 @@ fun IosToastHost(
                 ToastTone.ERROR -> IosIcons.WarningCircle to palette.red
                 ToastTone.INFO -> IosIcons.Info to palette.amber
             }
-            val iconPopScale = remember(data) { Animatable(0.6f) }
+            val iconPopScale = remember(data) { Animatable(0.78f) }
             LaunchedEffect(data) {
+                delay(40L)
                 iconPopScale.animateTo(
                     targetValue = 1f,
-                    animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
+                    animationSpec = EverthingMotion.spatialSpring(isVintage = palette.isVintage),
                 )
             }
 
@@ -890,33 +903,65 @@ fun IosGroupedDivider(modifier: Modifier = Modifier) {
         )
     } else {
         val inkColor = palette.hairline
-        val breakColor = palette.card.copy(alpha = 0.34f)
+        val roughColor = palette.hairline.copy(alpha = palette.hairline.alpha * 0.48f)
         Box(
             modifier = modifier
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 12.dp)
-                .height(0.8.dp)
+                .height(1.4.dp)
                 .drawWithCache {
-                    val strokeW = 0.7.dp.toPx()
-                    val breakEffect = PathEffect.dashPathEffect(
-                        floatArrayOf(1.0.dp.toPx(), 13.dp.toPx(), 0.8.dp.toPx(), 21.dp.toPx()),
-                        3.dp.toPx(),
+                    val w = size.width
+                    val y = size.height * 0.5f
+                    val stepPx = 4.2.dp.toPx()
+                    val jitterPx = 0.24.dp.toPx()
+                    val divSeed = (w.toInt() * 13) xor 0x51A7
+                    val mainPath = buildLetterpressLinePath(
+                        startX = 0f,
+                        startY = y,
+                        endX = w,
+                        endY = y,
+                        stepPx = stepPx,
+                        jitterPx = jitterPx,
+                        gapChance = 0.03f,
+                        seed = divSeed,
                     )
+                    val roughPath = buildLetterpressLinePath(
+                        startX = 0f,
+                        startY = y + 0.18.dp.toPx(),
+                        endX = w,
+                        endY = y + 0.18.dp.toPx(),
+                        stepPx = stepPx * 1.15f,
+                        jitterPx = jitterPx * 1.25f,
+                        gapChance = 0.15f,
+                        seed = divSeed xor 0x3D19,
+                    )
+                    val grains = buildList {
+                        appendSegmentEdgeGrains(
+                            out = this,
+                            startX = 0f,
+                            startY = y,
+                            endX = w,
+                            endY = y,
+                            spacingPx = 5.5.dp.toPx(),
+                            spreadPx = 0.95.dp.toPx(),
+                            minRadiusPx = 0.25.dp.toPx(),
+                            maxRadiusPx = 0.52.dp.toPx(),
+                            densityChance = 0.55f,
+                            seed = divSeed xor 0x7A11,
+                        )
+                    }
+                    val mainStroke = Stroke(width = 0.72.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                    val roughStroke = Stroke(width = 0.45.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
                     onDrawBehind {
-                        val y = size.height * 0.5f
-                        drawLine(
-                            color = inkColor,
-                            start = Offset(0f, y),
-                            end = Offset(size.width, y),
-                            strokeWidth = strokeW,
-                        )
-                        drawLine(
-                            color = breakColor,
-                            start = Offset(0f, y),
-                            end = Offset(size.width, y),
-                            strokeWidth = strokeW,
-                            pathEffect = breakEffect,
-                        )
+                        drawPath(path = mainPath, color = inkColor, style = mainStroke)
+                        drawPath(path = roughPath, color = roughColor, style = roughStroke)
+                        grains.forEach { g ->
+                            drawCircle(
+                                color = inkColor.copy(alpha = inkColor.alpha * g.alphaScale),
+                                radius = g.radius,
+                                center = g.center,
+                            )
+                        }
                     }
                 },
         )
@@ -1722,12 +1767,12 @@ fun MicroCheckInButton(
                 whisperProgress.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(
-                        durationMillis = if (palette.isVintage) 460 else 520,
-                        easing = EverthingMotion.IosEase,
+                        durationMillis = 720,
+                        easing = EverthingMotion.GentleEase,
                     ),
                 )
             }
-            delay(850L)
+            delay(1050L)
             confirmed = false
         }
     }
@@ -1735,18 +1780,18 @@ fun MicroCheckInButton(
     val confirmBg = palette.green.copy(alpha = if (palette.isDark) 0.24f else 0.14f)
     val animatedBg by animateColorAsState(
         targetValue = if (confirmed) confirmBg else containerColor,
-        animationSpec = EverthingMotion.effectsTween(180),
+        animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
         label = "checkInBg",
     )
     val animatedTint by animateColorAsState(
         targetValue = if (confirmed) palette.green else iconTint,
-        animationSpec = EverthingMotion.effectsTween(180),
+        animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
         label = "checkInTint",
     )
     val animatedBorder = borderColor?.let { baseBorder ->
         animateColorAsState(
             targetValue = if (confirmed) palette.green.copy(alpha = 0.72f) else baseBorder,
-            animationSpec = EverthingMotion.effectsTween(180),
+            animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
             label = "checkInBorder",
         ).value
     }
@@ -1786,13 +1831,13 @@ fun MicroCheckInButton(
                 targetState = confirmed,
                 transitionSpec = {
                     (scaleIn(
-                        initialScale = 0.55f,
-                        animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
-                    ) + fadeIn(EverthingMotion.effectsTween(140))) togetherWith
+                        initialScale = 0.72f,
+                        animationSpec = EverthingMotion.spatialSpring(isVintage = palette.isVintage),
+                    ) + fadeIn(EverthingMotion.effectsTween(220))) togetherWith
                         (scaleOut(
-                            targetScale = 0.55f,
-                            animationSpec = EverthingMotion.effectsTween(120),
-                        ) + fadeOut(EverthingMotion.effectsTween(120)))
+                            targetScale = 0.72f,
+                            animationSpec = EverthingMotion.effectsTween(180),
+                        ) + fadeOut(EverthingMotion.effectsTween(180)))
                 },
                 label = "checkInIconMorph",
             ) { isDone ->
@@ -1818,12 +1863,13 @@ fun MicroCheckInButton(
                         val p = whisperProgress.value
                         val a = when {
                             p <= 0f || p >= 1f -> 0f
-                            p < 0.22f -> p / 0.22f
-                            else -> 1f - ((p - 0.22f) / 0.78f)
+                            p < 0.20f -> p / 0.20f
+                            p < 0.48f -> 1f
+                            else -> 1f - ((p - 0.48f) / 0.52f)
                         }
                         alpha = a
                         translationY = -p * floatDistancePx
-                        val s = 0.85f + 0.18f * (1f - abs(p - 0.25f).coerceAtMost(0.5f))
+                        val s = 0.90f + 0.12f * (1f - abs(p - 0.30f).coerceAtMost(0.5f))
                         scaleX = s
                         scaleY = s
                     },
@@ -1849,7 +1895,7 @@ fun MicroCheckInTextAction(
     LaunchedEffect(triggerCount) {
         if (triggerCount > 0) {
             confirmed = true
-            delay(850L)
+            delay(1050L)
             confirmed = false
         }
     }
@@ -1860,12 +1906,12 @@ fun MicroCheckInTextAction(
         } else {
             Color.Transparent
         },
-        animationSpec = EverthingMotion.effectsTween(180),
+        animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
         label = "detailCheckInBg",
     )
     val contentColor by animateColorAsState(
         targetValue = if (confirmed) palette.green else palette.textPrimary,
-        animationSpec = EverthingMotion.effectsTween(180),
+        animationSpec = EverthingMotion.effectsTween(EverthingMotion.DURATION_FAST),
         label = "detailCheckInFg",
     )
 
@@ -1888,13 +1934,13 @@ fun MicroCheckInTextAction(
         AnimatedVisibility(
             visible = confirmed,
             enter = scaleIn(
-                initialScale = 0.5f,
-                animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
-            ) + fadeIn(EverthingMotion.effectsTween(140)),
+                initialScale = 0.70f,
+                animationSpec = EverthingMotion.spatialSpring(isVintage = palette.isVintage),
+            ) + fadeIn(EverthingMotion.effectsTween(220)),
             exit = scaleOut(
-                targetScale = 0.5f,
-                animationSpec = EverthingMotion.effectsTween(120),
-            ) + fadeOut(EverthingMotion.effectsTween(120)),
+                targetScale = 0.70f,
+                animationSpec = EverthingMotion.effectsTween(180),
+            ) + fadeOut(EverthingMotion.effectsTween(180)),
         ) {
             Icon(
                 imageVector = IosIcons.Check,
@@ -1980,8 +2026,6 @@ fun StatusPillBadge(
     }
 }
 
-private enum class DatePickerMode { DAY, YEAR, MONTH }
-
 @Composable
 fun EpochDayPickerDialog(
     initialEpochDay: Long,
@@ -1990,32 +2034,90 @@ fun EpochDayPickerDialog(
     onConfirm: (Long) -> Unit,
 ) {
     val palette = LocalEverthingPalette.current
-    val haptic = LocalHapticFeedback.current
+    val view = LocalView.current
+    val scope = rememberCoroutineScope()
     val today = remember { LocalDate.now() }
-    val safeInitialEpoch = remember(initialEpochDay, minEpochDay) {
-        if (minEpochDay != null) initialEpochDay.coerceAtLeast(minEpochDay) else initialEpochDay
+    val minDate = remember(minEpochDay) { minEpochDay?.let { LocalDate.ofEpochDay(it) } }
+    val safeInitialDate = remember(initialEpochDay, minEpochDay) {
+        val clamped = if (minEpochDay != null) initialEpochDay.coerceAtLeast(minEpochDay) else initialEpochDay
+        LocalDate.ofEpochDay(clamped)
     }
-    var selectedDate by remember(safeInitialEpoch) { mutableStateOf(LocalDate.ofEpochDay(safeInitialEpoch)) }
-    var displayedMonth by remember(safeInitialEpoch) { mutableStateOf(YearMonth.from(LocalDate.ofEpochDay(safeInitialEpoch))) }
-    var pickerMode by remember { mutableStateOf(DatePickerMode.DAY) }
 
-    val years = remember(today) { ((today.year + 1) downTo (today.year - 25)).toList() }
-    val weekHeaders = listOf("一", "二", "三", "四", "五", "六", "日")
+    var selectedYear by remember(safeInitialDate) { mutableIntStateOf(safeInitialDate.year) }
+    var selectedMonth by remember(safeInitialDate) { mutableIntStateOf(safeInitialDate.monthValue) }
+    var selectedDay by remember(safeInitialDate) { mutableIntStateOf(safeInitialDate.dayOfMonth) }
+    var isJumpingToToday by remember { mutableStateOf(false) }
 
-    fun selectYearMonth(newYm: YearMonth) {
-        displayedMonth = newYm
-        val clampedDay = selectedDate.dayOfMonth.coerceAtMost(newYm.lengthOfMonth())
-        val candidate = newYm.atDay(clampedDay)
-        selectedDate = if (minEpochDay != null && candidate.toEpochDay() < minEpochDay) {
-            LocalDate.ofEpochDay(minEpochDay)
+    val minYear = remember(today, minDate, safeInitialDate) {
+        minOf(minDate?.year ?: (today.year - 25), safeInitialDate.year)
+    }
+    val maxYear = remember(today, safeInitialDate) {
+        maxOf(today.year + 1, safeInitialDate.year)
+    }
+    val years = remember(minYear, maxYear) { (minYear..maxYear).toList() }
+
+    val validMonths = remember(selectedYear, minDate) {
+        val startMonth = if (minDate != null && selectedYear == minDate.year) minDate.monthValue else 1
+        (startMonth..12).toList()
+    }
+    val effectiveMonth = selectedMonth.coerceIn(validMonths.first(), validMonths.last())
+    LaunchedEffect(validMonths) {
+        if (selectedMonth !in validMonths) {
+            selectedMonth = effectiveMonth
+        }
+    }
+
+    val validDays = remember(selectedYear, effectiveMonth, minDate) {
+        val maxD = YearMonth.of(selectedYear, effectiveMonth).lengthOfMonth()
+        val startD = if (minDate != null && selectedYear == minDate.year && effectiveMonth == minDate.monthValue) {
+            minDate.dayOfMonth
         } else {
-            candidate
+            1
+        }
+        (startD.coerceAtMost(maxD)..maxD).toList()
+    }
+    val effectiveDay = selectedDay.coerceIn(validDays.first(), validDays.last())
+    LaunchedEffect(validDays) {
+        if (selectedDay !in validDays) {
+            selectedDay = effectiveDay
+        }
+    }
+
+    val currentDate = remember(selectedYear, effectiveMonth, effectiveDay) {
+        LocalDate.of(selectedYear, effectiveMonth, effectiveDay)
+    }
+    val todayAllowed = minDate == null || !today.isBefore(minDate)
+    val isToday = currentDate == today
+
+    val yearListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = years.indexOf(selectedYear).coerceAtLeast(0),
+    )
+    val monthListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = validMonths.indexOf(effectiveMonth).coerceAtLeast(0),
+    )
+    val dayListState = rememberLazyListState(
+        initialFirstVisibleItemIndex = validDays.indexOf(effectiveDay).coerceAtLeast(0),
+    )
+
+    val sheetBg = palette.card
+    val itemHeight = 40.dp
+    val wheelHeight = itemHeight * 5
+    // Block wheel scroll / overscroll from propagating to IosModalSheet's drag-to-dismiss gesture
+    val wheelNestedScrollBlocker = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset = available
+
+            override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity = available
         }
     }
 
     IosModalSheet(
         onDismissRequest = onDismiss,
-        containerColor = palette.card,
+        containerColor = sheetBg,
     ) {
         val dismissAnd = LocalIosSheetDismiss.current ?: { it() }
         Column(
@@ -2023,416 +2125,335 @@ fun EpochDayPickerDialog(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(top = 6.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .padding(top = 4.dp, bottom = 30.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Top bar: 取消 | 日期标题 | 确定
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = { dismissAnd(onDismiss) }) {
-                    Text("取消", fontSize = 15.sp, color = palette.textSecondary)
-                }
-                Text(
-                    text = "${selectedDate.year}年${selectedDate.monthValue}月${selectedDate.dayOfMonth}日",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textPrimary,
-                )
-                TextButton(
-                    onClick = {
-                        val epoch = selectedDate.toEpochDay().let { raw ->
-                            if (minEpochDay != null) raw.coerceAtLeast(minEpochDay) else raw
-                        }
-                        dismissAnd { onConfirm(epoch) }
-                    }
-                ) {
-                    Text("确定", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = palette.textPrimary)
-                }
-            }
-
-            // Year / Month direct pills + prev/next month arrows
-            Row(
+            // Classic iOS 3-part header: 取消 | 选择日期 / 今天 | 确定
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+                    .heightIn(min = 36.dp),
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val yearActive = pickerMode == DatePickerMode.YEAR
-                    val yearChevronRot by animateFloatAsState(
-                        targetValue = if (yearActive) 90f else 0f,
-                        animationSpec = EverthingMotion.snappySpring(),
-                        label = "yearChevronRot",
-                    )
-                    Row(
+                Text(
+                    text = "取消",
+                    fontSize = 15.sp,
+                    color = palette.textSecondary,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { dismissAnd(onDismiss) }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                )
+
+                if (todayAllowed && !isToday && !isJumpingToToday) {
+                    Text(
+                        text = "回到今天",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.accent,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (yearActive) palette.accent else palette.secondaryContainer)
+                            .align(Alignment.Center)
+                            .clip(RoundedCornerShape(8.dp))
                             .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                pickerMode = if (yearActive) DatePickerMode.DAY else DatePickerMode.YEAR
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "${displayedMonth.year}年",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (yearActive) palette.onAccent else palette.textPrimary,
-                        )
-                        Icon(
-                            imageVector = IosIcons.ChevronRight,
-                            contentDescription = "选择年份",
-                            tint = if (yearActive) palette.onAccent else palette.textSecondary,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .graphicsLayer { rotationZ = yearChevronRot },
-                        )
-                    }
-
-                    val monthActive = pickerMode == DatePickerMode.MONTH
-                    val monthChevronRot by animateFloatAsState(
-                        targetValue = if (monthActive) 90f else 0f,
-                        animationSpec = EverthingMotion.snappySpring(),
-                        label = "monthChevronRot",
-                    )
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (monthActive) palette.accent else palette.secondaryContainer)
-                            .clickable {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                pickerMode = if (monthActive) DatePickerMode.DAY else DatePickerMode.MONTH
-                            }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "${displayedMonth.monthValue}月",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (monthActive) palette.onAccent else palette.textPrimary,
-                        )
-                        Icon(
-                            imageVector = IosIcons.ChevronRight,
-                            contentDescription = "选择月份",
-                            tint = if (monthActive) palette.onAccent else palette.textSecondary,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .graphicsLayer { rotationZ = monthChevronRot },
-                        )
-                    }
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val todayAllowed = minEpochDay == null || today.toEpochDay() >= minEpochDay
-                    if (todayAllowed && (selectedDate != today || displayedMonth != YearMonth.from(today))) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(palette.secondaryContainer)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectedDate = today
-                                    displayedMonth = YearMonth.from(today)
-                                    pickerMode = DatePickerMode.DAY
-                                }
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "今天",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = palette.textPrimary,
-                            )
-                        }
-                    }
-                    if (pickerMode == DatePickerMode.DAY) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(palette.secondaryContainer)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectYearMonth(displayedMonth.minusMonths(1))
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = IosIcons.ChevronLeft,
-                                contentDescription = "上个月",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(palette.secondaryContainer)
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    selectYearMonth(displayedMonth.plusMonths(1))
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = IosIcons.ChevronLeft,
-                                contentDescription = "下个月",
-                                tint = palette.textPrimary,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .graphicsLayer { rotationZ = 180f },
-                            )
-                        }
-                    }
-                }
-            }
-
-            AnimatedContent(
-                targetState = Pair(pickerMode, displayedMonth),
-                transitionSpec = {
-                    val (fromMode, fromYm) = initialState
-                    val (toMode, toYm) = targetState
-                    val slide = tween<IntOffset>(220, easing = EverthingMotion.IosEase)
-                    if (fromMode == DatePickerMode.DAY && toMode == DatePickerMode.DAY && fromYm != toYm) {
-                        if (toYm.isAfter(fromYm)) {
-                            (slideInHorizontally(slide) { it / 3 } + fadeIn(EverthingMotion.effectsTween(180))) togetherWith
-                                (slideOutHorizontally(slide) { -it / 4 } + fadeOut(EverthingMotion.microTween()))
-                        } else {
-                            (slideInHorizontally(slide) { -it / 3 } + fadeIn(EverthingMotion.effectsTween(180))) togetherWith
-                                (slideOutHorizontally(slide) { it / 4 } + fadeOut(EverthingMotion.microTween()))
-                        }
-                    } else if (toMode == DatePickerMode.DAY) {
-                        (scaleIn(EverthingMotion.snappySpring(), initialScale = 1.05f) + fadeIn(EverthingMotion.effectsTween(180))) togetherWith
-                            (scaleOut(tween(140), targetScale = 0.94f) + fadeOut(EverthingMotion.microTween()))
-                    } else {
-                        (scaleIn(EverthingMotion.snappySpring(), initialScale = 0.94f) + fadeIn(EverthingMotion.effectsTween(180))) togetherWith
-                            (scaleOut(tween(140), targetScale = 1.04f) + fadeOut(EverthingMotion.microTween()))
-                    }
-                },
-                label = "calendarMonthSwitch",
-            ) { (mode, ym) ->
-                when (mode) {
-                    DatePickerMode.YEAR -> {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(4),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(276.dp),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            items(years, key = { it }) { yr ->
-                                val isCurrent = yr == ym.year
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (isCurrent) palette.accent else palette.secondaryContainer)
-                                        .clickable {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            selectYearMonth(YearMonth.of(yr, ym.monthValue))
-                                            pickerMode = DatePickerMode.MONTH
+                                if (isJumpingToToday) return@clickable
+                                Haptics.wheelTick(view)
+                                isJumpingToToday = true
+                                selectedYear = today.year
+                                selectedMonth = today.monthValue
+                                selectedDay = today.dayOfMonth
+                                scope.launch {
+                                    try {
+                                        // Wait one frame so validMonths/validDays recompose into LazyColumn before scrolling
+                                        withFrameNanos { }
+                                        val yIdx = years.indexOf(today.year).coerceAtLeast(0)
+                                        val targetStartM = if (minDate != null && today.year == minDate.year) minDate.monthValue else 1
+                                        val mIdx = (today.monthValue - targetStartM).coerceAtLeast(0)
+                                        val targetStartD = if (minDate != null && today.year == minDate.year && today.monthValue == minDate.monthValue) {
+                                            minDate.dayOfMonth
+                                        } else {
+                                            1
                                         }
-                                        .padding(vertical = 12.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "$yr",
-                                        fontSize = 14.sp,
-                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (isCurrent) palette.onAccent else palette.textPrimary,
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    DatePickerMode.MONTH -> {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(276.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            for (row in 0 until 4) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    for (col in 0 until 3) {
-                                        val monthNum = row * 3 + col + 1
-                                        val isCurrent = monthNum == ym.monthValue
-                                        Box(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxSize()
-                                                .clip(RoundedCornerShape(14.dp))
-                                                .background(if (isCurrent) palette.accent else palette.secondaryContainer)
-                                                .clickable {
-                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                    selectYearMonth(YearMonth.of(ym.year, monthNum))
-                                                    pickerMode = DatePickerMode.DAY
-                                                },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                text = "${monthNum}月",
-                                                fontSize = 15.sp,
-                                                fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                                                color = if (isCurrent) palette.onAccent else palette.textPrimary,
-                                            )
+                                        val dIdx = (today.dayOfMonth - targetStartD).coerceAtLeast(0)
+                                        coroutineScope {
+                                            launch { yearListState.animateScrollToItem(yIdx) }
+                                            launch { monthListState.animateScrollToItem(mIdx) }
+                                            launch { dayListState.animateScrollToItem(dIdx) }
                                         }
+                                    } finally {
+                                        isJumpingToToday = false
                                     }
                                 }
                             }
-                        }
-                    }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    )
+                } else {
+                    Text(
+                        text = "选择日期",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.textPrimary,
+                        modifier = Modifier.align(Alignment.Center),
+                    )
+                }
 
-                    DatePickerMode.DAY -> {
-                        val scope = rememberCoroutineScope()
-                        val dragOffsetX = remember(ym) { Animatable(0f) }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(276.dp)
-                                .graphicsLayer { translationX = dragOffsetX.value }
-                                .pointerInput(ym) {
-                                    var totalDragX = 0f
-                                    detectHorizontalDragGestures(
-                                        onDragStart = { totalDragX = 0f },
-                                        onHorizontalDrag = { _, dragAmount ->
-                                            totalDragX += dragAmount
-                                            val damped = (totalDragX * 0.35f).coerceIn(-64.dp.toPx(), 64.dp.toPx())
-                                            scope.launch { dragOffsetX.snapTo(damped) }
-                                        },
-                                        onDragEnd = {
-                                            val threshold = 56.dp.toPx()
-                                            if (totalDragX <= -threshold) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                selectYearMonth(ym.plusMonths(1))
-                                            } else if (totalDragX >= threshold) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                selectYearMonth(ym.minusMonths(1))
-                                            } else {
-                                                scope.launch {
-                                                    dragOffsetX.animateTo(0f, animationSpec = EverthingMotion.snappySpring())
-                                                }
-                                            }
-                                            totalDragX = 0f
-                                        },
-                                        onDragCancel = {
-                                            totalDragX = 0f
-                                            scope.launch {
-                                                dragOffsetX.animateTo(0f, animationSpec = EverthingMotion.snappySpring())
-                                            }
-                                        },
-                                    )
-                                },
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Row(modifier = Modifier.fillMaxWidth()) {
-                                weekHeaders.forEach { dayName ->
-                                    Box(
-                                        modifier = Modifier.weight(1f),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(
-                                            text = dayName,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = palette.textSecondary,
+                Text(
+                    text = "确定",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.accent,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            val epoch = currentDate.toEpochDay().let { raw ->
+                                if (minEpochDay != null) raw.coerceAtLeast(minEpochDay) else raw
+                            }
+                            dismissAnd { onConfirm(epoch) }
+                        }
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                )
+            }
+
+            // 3-column iOS wheel stage with center selection band + top/bottom soft fade
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(wheelHeight)
+                    .nestedScroll(wheelNestedScrollBlocker)
+                    .systemGestureExclusion(),
+            ) {
+                // Center highlight band
+                if (palette.isVintage) {
+                    val ruleInk = palette.frameBorderOuter.copy(alpha = if (palette.isDark) 0.52f else 0.58f)
+                    val bandTint = palette.secondaryContainer.copy(alpha = if (palette.isDark) 0.28f else 0.36f)
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .fillMaxWidth()
+                            .height(itemHeight)
+                            .background(bandTint)
+                            .drawWithCache {
+                                val w = size.width
+                                val h = size.height
+                                val stepPx = 4.2.dp.toPx()
+                                val jitterPx = 0.22.dp.toPx()
+                                val topPath = buildLetterpressLinePath(0f, 0.8.dp.toPx(), w, 0.8.dp.toPx(), stepPx, jitterPx, 0.03f, 0x2411)
+                                val bottomPath = buildLetterpressLinePath(0f, h - 0.8.dp.toPx(), w, h - 0.8.dp.toPx(), stepPx, jitterPx, 0.03f, 0x59C3)
+                                val grains = buildList {
+                                    appendSegmentEdgeGrains(this, 0f, 0.8.dp.toPx(), w, 0.8.dp.toPx(), 6.dp.toPx(), 0.85.dp.toPx(), 0.22.dp.toPx(), 0.48.dp.toPx(), 0.45f, 0x31A1)
+                                    appendSegmentEdgeGrains(this, 0f, h - 0.8.dp.toPx(), w, h - 0.8.dp.toPx(), 6.dp.toPx(), 0.85.dp.toPx(), 0.22.dp.toPx(), 0.48.dp.toPx(), 0.45f, 0x62B7)
+                                }
+                                val stroke = Stroke(width = 0.8.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                                onDrawBehind {
+                                    drawPath(topPath, ruleInk, style = stroke)
+                                    drawPath(bottomPath, ruleInk, style = stroke)
+                                    grains.forEach { g ->
+                                        drawCircle(
+                                            color = ruleInk.copy(alpha = ruleInk.alpha * g.alphaScale),
+                                            radius = g.radius,
+                                            center = g.center,
                                         )
                                     }
                                 }
-                            }
+                            },
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .fillMaxWidth()
+                            .height(itemHeight)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.secondaryContainer.copy(alpha = if (palette.isDark) 0.70f else 0.76f)),
+                    )
+                }
 
-                            val firstDayOfMonth = ym.atDay(1)
-                            val leadingBlanks = firstDayOfMonth.dayOfWeek.value - 1 // Monday = 0
-                            val daysInMonth = ym.lengthOfMonth()
+                // Three synchronized wheel columns: Year | Month | Day
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    WheelPickerColumn(
+                        items = years,
+                        selectedItem = selectedYear,
+                        listState = yearListState,
+                        itemHeight = itemHeight,
+                        suppressSync = isJumpingToToday,
+                        formatLabel = { "${it}年" },
+                        onSelectedChanged = { yr -> selectedYear = yr },
+                        onTickHaptic = { Haptics.wheelTick(view) },
+                        modifier = Modifier.weight(1.25f),
+                    )
+                    WheelPickerColumn(
+                        items = validMonths,
+                        selectedItem = effectiveMonth,
+                        listState = monthListState,
+                        itemHeight = itemHeight,
+                        suppressSync = isJumpingToToday,
+                        formatLabel = { "${it}月" },
+                        onSelectedChanged = { m -> selectedMonth = m },
+                        onTickHaptic = { Haptics.wheelTick(view) },
+                        modifier = Modifier.weight(0.95f),
+                    )
+                    WheelPickerColumn(
+                        items = validDays,
+                        selectedItem = effectiveDay,
+                        listState = dayListState,
+                        itemHeight = itemHeight,
+                        suppressSync = isJumpingToToday,
+                        formatLabel = { "${it}日" },
+                        onSelectedChanged = { d -> selectedDay = d },
+                        onTickHaptic = { Haptics.wheelTick(view) },
+                        modifier = Modifier.weight(0.95f),
+                    )
+                }
 
-                            // Always render 6 fixed rows so sheet height stays rock-steady across months
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                for (row in 0 until 6) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        for (col in 0 until 7) {
-                                            val cellIndex = row * 7 + col
-                                            val dayNum = cellIndex - leadingBlanks + 1
-                                            if (dayNum in 1..daysInMonth) {
-                                                val cellDate = ym.atDay(dayNum)
-                                                val isDisabled = minEpochDay != null && cellDate.toEpochDay() < minEpochDay
-                                                val isSelected = cellDate == selectedDate
-                                                val isToday = cellDate == today
-                                                Box(
-                                                    modifier = Modifier
-                                                        .weight(1f)
-                                                        .aspectRatio(1.1f)
-                                                        .padding(2.dp)
-                                                        .clip(CircleShape)
-                                                        .background(
-                                                            when {
-                                                                isSelected -> palette.accent
-                                                                isToday && !isDisabled -> palette.secondaryContainer
-                                                                else -> Color.Transparent
-                                                            }
-                                                        )
-                                                        .clickable(enabled = !isDisabled) {
-                                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            selectedDate = cellDate
-                                                        },
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Text(
-                                                        text = "$dayNum",
-                                                        fontSize = 14.sp,
-                                                        fontWeight = when {
-                                                            isSelected -> FontWeight.SemiBold
-                                                            isToday && !isDisabled -> FontWeight.SemiBold
-                                                            else -> FontWeight.Normal
-                                                        },
-                                                        color = when {
-                                                            isSelected -> palette.onAccent
-                                                            isDisabled -> palette.textTertiary.copy(alpha = 0.35f)
-                                                            isToday -> palette.textPrimary
-                                                            else -> palette.textPrimary
-                                                        },
-                                                    )
-                                                }
-                                            } else {
-                                                Spacer(modifier = Modifier.weight(1f))
-                                            }
-                                        }
-                                    }
-                                }
+                // Soft top & bottom gradient edge fades
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(sheetBg, sheetBg.copy(alpha = 0f)),
+                            )
+                        ),
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(sheetBg.copy(alpha = 0f), sheetBg),
+                            )
+                        ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> WheelPickerColumn(
+    items: List<T>,
+    selectedItem: T,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    itemHeight: Dp,
+    suppressSync: Boolean,
+    formatLabel: (T) -> String,
+    onSelectedChanged: (T) -> Unit,
+    onTickHaptic: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = LocalEverthingPalette.current
+    val scope = rememberCoroutineScope()
+    val snapFlingBehavior = rememberSnapFlingBehavior(lazyListState = listState)
+    val latestItems by rememberUpdatedState(items)
+    val latestOnSelected by rememberUpdatedState(onSelectedChanged)
+    val latestOnTick by rememberUpdatedState(onTickHaptic)
+    val latestSuppressSync by rememberUpdatedState(suppressSync)
+
+    // Keep wheel aligned when the backing list bounds change (e.g. Feb 28/29 or minDate month clamp)
+    LaunchedEffect(items) {
+        if (latestSuppressSync) return@LaunchedEffect
+        val targetIdx = items.indexOf(selectedItem).coerceIn(0, (items.size - 1).coerceAtLeast(0))
+        if (!listState.isScrollInProgress && listState.firstVisibleItemIndex != targetIdx) {
+            listState.scrollToItem(targetIdx)
+        }
+    }
+
+    // Observe centered index live during scroll -> trigger system haptic tick on every slot crossing
+    LaunchedEffect(listState) {
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+            layoutInfo.visibleItemsInfo
+                .minByOrNull { abs((it.offset + it.size / 2) - viewportCenter) }
+                ?.index
+        }
+            .distinctUntilChanged()
+            .drop(1)
+            .collect { centeredIdx ->
+                if (latestSuppressSync) return@collect
+                val list = latestItems
+                if (centeredIdx != null && centeredIdx in list.indices) {
+                    if (listState.isScrollInProgress) {
+                        latestOnTick()
+                    }
+                    latestOnSelected(list[centeredIdx])
+                }
+            }
+    }
+
+    val centeredIndex by remember(listState) {
+        derivedStateOf {
+            val layoutInfo = listState.layoutInfo
+            val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2
+            layoutInfo.visibleItemsInfo
+                .minByOrNull { abs((it.offset + it.size / 2) - viewportCenter) }
+                ?.index
+                ?: listState.firstVisibleItemIndex
+        }
+    }
+
+    LazyColumn(
+        state = listState,
+        flingBehavior = snapFlingBehavior,
+        contentPadding = PaddingValues(vertical = itemHeight * 2),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier.fillMaxHeight(),
+    ) {
+        lazyColItemsIndexed(
+            items = items,
+            key = { _, value -> value.hashCode() },
+        ) { index, value ->
+            val isCentered = centeredIndex == index
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(itemHeight)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                    ) {
+                        if (!isCentered) {
+                            scope.launch {
+                                listState.animateScrollToItem(index)
                             }
                         }
-                    }
-                }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = formatLabel(value),
+                    fontSize = 18.sp,
+                    fontWeight = if (isCentered) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (isCentered) palette.textPrimary else palette.textSecondary,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                    maxLines = 1,
+                    modifier = Modifier.graphicsLayer {
+                        val layoutInfo = listState.layoutInfo
+                        val viewportCenter = (layoutInfo.viewportStartOffset + layoutInfo.viewportEndOffset) / 2f
+                        val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }
+                        val distanceFraction = if (itemInfo != null && itemInfo.size > 0) {
+                            val itemCenter = itemInfo.offset + itemInfo.size / 2f
+                            ((itemCenter - viewportCenter) / (itemInfo.size * 2.15f)).coerceIn(-1f, 1f)
+                        } else {
+                            0f
+                        }
+                        val absFraction = abs(distanceFraction)
+                        alpha = (1f - absFraction * 0.72f).coerceIn(0.24f, 1f)
+                        val scale = 1f - absFraction * 0.14f
+                        scaleX = scale
+                        scaleY = scale
+                        rotationX = distanceFraction * -18f
+                        cameraDistance = 12f * density
+                    },
+                )
             }
         }
     }
@@ -2753,144 +2774,10 @@ fun IosSlidingSegmentedControl(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun CategoryPickerSheet(
-    categories: List<CategoryEntity>,
-    selectedCategoryId: Long?,
-    includeAllOption: Boolean,
-    onSelect: (Long?) -> Unit,
-    onAddCategory: (String, onCreated: (Long) -> Unit) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val palette = LocalEverthingPalette.current
-    var addingNew by remember { mutableStateOf(false) }
-    var newName by remember { mutableStateOf("") }
-
-    IosModalSheet(
-        onDismissRequest = onDismiss,
-        containerColor = palette.background,
-        dismissOnScrimClick = !(addingNew && newName.isNotBlank()),
-    ) {
-        val dismissAnd = LocalIosSheetDismiss.current ?: { it() }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (addingNew) "新建分类" else "选择分类",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textPrimary,
-                )
-                if (!addingNew) {
-                    TextButton(
-                        onClick = { addingNew = true },
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    ) {
-                        Icon(IosIcons.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(2.dp))
-                        Text("添加分类", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    }
-                } else {
-                    TextButton(onClick = { addingNew = false; newName = "" }) {
-                        Text("返回", fontSize = 13.sp, color = palette.textSecondary)
-                    }
-                }
-            }
-
-            AnimatedContent(
-                targetState = addingNew,
-                transitionSpec = { EverthingMotion.sheetStepTransition(forward = targetState) },
-                label = "categorySheetMode",
-            ) { isAdding ->
-                if (isAdding) {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                        IosCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            cornerRadius = 18.dp,
-                            contentPadding = PaddingValues(0.dp),
-                        ) {
-                            IosFormInputRow(
-                                label = "名称",
-                                value = newName,
-                                onValueChange = { newName = it },
-                                placeholder = "输入分类名",
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                val trimmed = newName.trim()
-                                if (trimmed.isNotEmpty()) {
-                                    onAddCategory(trimmed) { createdId ->
-                                        onSelect(createdId)
-                                        dismissAnd(onDismiss)
-                                    }
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = palette.accent,
-                                contentColor = palette.onAccent,
-                            ),
-                        ) {
-                            Text("保存并选中", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                } else {
-                    IosCard(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 360.dp),
-                        cornerRadius = 18.dp,
-                        contentPadding = PaddingValues(0.dp),
-                    ) {
-                        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
-                            if (includeAllOption) {
-                                CategorySheetRow(
-                                    label = "全部",
-                                    selected = selectedCategoryId == null,
-                                    onClick = {
-                                        onSelect(null)
-                                        dismissAnd(onDismiss)
-                                    },
-                                )
-                                if (categories.isNotEmpty()) IosGroupedDivider()
-                            }
-                            categories.forEachIndexed { idx, cat ->
-                                if (idx > 0) IosGroupedDivider()
-                                CategorySheetRow(
-                                    label = cat.name,
-                                    selected = selectedCategoryId == cat.id,
-                                    onClick = {
-                                        onSelect(cat.id)
-                                        dismissAnd(onDismiss)
-                                    },
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 /**
- * Two-level picker for primary category + optional fine-grained subcategory.
+ * Unified two-level picker for primary category + optional fine-grained subcategory.
+ * Aligned with Settings -> Category Management B2 grouped-list visual language,
+ * and persists newly added custom subcategories directly into the category.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -2900,6 +2787,7 @@ fun CategorySubcategoryPickerSheet(
     selectedSubcategory: String?,
     onSelect: (categoryId: Long, subcategory: String?) -> Unit,
     onAddCategory: (String, onCreated: (Long) -> Unit) -> Unit,
+    onAddSubcategory: (categoryId: Long, subcategory: String) -> Unit = { _, _ -> },
     onDismiss: () -> Unit,
 ) {
     val palette = LocalEverthingPalette.current
@@ -2910,14 +2798,17 @@ fun CategorySubcategoryPickerSheet(
                 ?: 0L
         )
     }
+    var addingCustomSub by remember { mutableStateOf(false) }
     var customSubText by remember { mutableStateOf("") }
     var addingCategory by remember { mutableStateOf(false) }
     var newCategoryName by remember { mutableStateOf("") }
     val categoryRowState = rememberLazyListState()
+    val subScrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
 
     val activeCategory = categories.firstOrNull { it.id == activeCategoryId }
-    val presets = remember(activeCategory?.name) {
-        activeCategory?.let { com.dalean.everthing.domain.classification.CategoryTaxonomy.presetsFor(it.name) }.orEmpty()
+    val presets = remember(activeCategory?.id, activeCategory?.name, activeCategory?.subcategories) {
+        activeCategory?.let { com.dalean.everthing.domain.classification.CategoryTaxonomy.presetsFor(it) }.orEmpty()
     }
     val displayPresets = remember(presets, activeCategoryId, selectedCategoryId, selectedSubcategory) {
         val currentCustom = selectedSubcategory?.trim()?.takeIf {
@@ -2928,6 +2819,8 @@ fun CategorySubcategoryPickerSheet(
 
     LaunchedEffect(activeCategoryId, categories, addingCategory) {
         if (!addingCategory) {
+            addingCustomSub = false
+            customSubText = ""
             val idx = categories.indexOfFirst { it.id == activeCategoryId }
             if (idx >= 0) {
                 categoryRowState.animateScrollToItem(idx)
@@ -2941,264 +2834,350 @@ fun CategorySubcategoryPickerSheet(
         dismissOnScrimClick = customSubText.isBlank() && !(addingCategory && newCategoryName.isNotBlank()),
     ) {
         val dismissAnd = LocalIosSheetDismiss.current ?: { it() }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .imePadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = if (addingCategory) "新建大类" else "选择分类",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.textPrimary,
-                )
-                if (!addingCategory) {
-                    Row(
+        AnimatedContent(
+            targetState = addingCategory,
+            transitionSpec = { EverthingMotion.sheetStepTransition(forward = targetState) },
+            label = "categorySubSheetMode",
+        ) { isAdding ->
+            if (isAdding) {
+                val canCreate = newCategoryName.trim().isNotEmpty()
+                val newCatFocusRequester = remember { FocusRequester() }
+                LaunchedEffect(Unit) {
+                    delay(120L)
+                    runCatching { newCatFocusRequester.requestFocus() }
+                }
+                fun submitNewCategory() {
+                    val trimmed = newCategoryName.trim()
+                    if (trimmed.isNotEmpty()) {
+                        onAddCategory(trimmed) { createdId ->
+                            activeCategoryId = createdId
+                            addingCategory = false
+                            newCategoryName = ""
+                        }
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    // Classic iOS navigation bar aligned with Category Management B2
+                    Box(
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(palette.secondaryContainer)
-                            .clickable { addingCategory = true }
-                            .padding(horizontal = 11.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            .fillMaxWidth()
+                            .heightIn(min = 34.dp),
                     ) {
-                        Icon(
-                            imageVector = IosIcons.Add,
-                            contentDescription = null,
-                            tint = palette.textPrimary,
-                            modifier = Modifier.size(14.dp),
+                        Text(
+                            text = "返回",
+                            fontSize = 15.sp,
+                            color = palette.textSecondary,
+                            modifier = Modifier
+                                .align(Alignment.CenterStart)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    addingCategory = false
+                                    newCategoryName = ""
+                                }
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
                         )
                         Text(
                             text = "新建大类",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
                             color = palette.textPrimary,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                        Text(
+                            text = "完成",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (canCreate) palette.accent else palette.textTertiary.copy(alpha = 0.45f),
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(enabled = canCreate, onClick = ::submitNewCategory)
+                                .padding(horizontal = 4.dp, vertical = 6.dp),
                         )
                     }
-                } else {
-                    TextButton(onClick = { addingCategory = false; newCategoryName = "" }) {
-                        Text("返回", fontSize = 13.sp, color = palette.textSecondary)
-                    }
-                }
-            }
 
-            AnimatedContent(
-                targetState = addingCategory,
-                transitionSpec = { EverthingMotion.sheetStepTransition(forward = targetState) },
-                label = "categorySubSheetMode",
-            ) { isAdding ->
-                if (isAdding) {
-                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "大类名称",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary,
+                            modifier = Modifier.padding(start = 6.dp),
+                        )
                         IosCard(
                             modifier = Modifier.fillMaxWidth(),
-                            cornerRadius = 18.dp,
+                            cornerRadius = EverthingDimens.ItemCardRadius,
                             contentPadding = PaddingValues(0.dp),
                         ) {
-                            IosFormInputRow(
-                                label = "名称",
-                                value = newCategoryName,
-                                onValueChange = { newCategoryName = it.take(12) },
-                                placeholder = "输入大类名称",
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                val trimmed = newCategoryName.trim()
-                                if (trimmed.isNotEmpty()) {
-                                    onAddCategory(trimmed) { createdId ->
-                                        activeCategoryId = createdId
-                                        addingCategory = false
-                                        newCategoryName = ""
-                                    }
-                                }
-                            },
-                            enabled = newCategoryName.trim().isNotEmpty(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = palette.accent,
-                                contentColor = palette.onAccent,
-                            ),
-                        ) {
-                            Text("创建并选中", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        // Level 1: Compact horizontal primary category strip (auto-scrolls to active)
-                        LazyRow(
-                            state = categoryRowState,
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            lazyRowItems(categories, key = { it.id }) { cat ->
-                                val active = cat.id == activeCategoryId
-                                Box(
-                                    modifier = Modifier
-                                        .height(34.dp)
-                                        .clip(CircleShape)
-                                        .background(if (active) palette.accent else palette.card)
-                                        .clickable { activeCategoryId = cat.id }
-                                        .padding(horizontal = 14.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = cat.name,
-                                        fontSize = 13.sp,
-                                        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (active) palette.onAccent else palette.textPrimary,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                        }
-
-                        // Level 2: Unified subcategory card (chips including "不设细分类" + inline custom input)
-                        IosCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            cornerRadius = 18.dp,
-                            contentPadding = PaddingValues(0.dp),
-                        ) {
-                            Column(
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(14.dp),
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                contentAlignment = Alignment.CenterStart,
                             ) {
-                                Text(
-                                    text = activeCategory?.let { "${it.name} · 细分类" } ?: "细分类",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = palette.textSecondary,
-                                )
-
-                                Spacer(Modifier.height(10.dp))
-
-                                val isNoSubSelected = activeCategoryId == selectedCategoryId && selectedSubcategory.isNullOrBlank()
-                                WrapFlowRow(
+                                if (newCategoryName.isEmpty()) {
+                                    Text(
+                                        text = "输入大类名称",
+                                        fontSize = 15.5.sp,
+                                        color = palette.textTertiary.copy(alpha = 0.72f),
+                                    )
+                                }
+                                BasicTextField(
+                                    value = newCategoryName,
+                                    onValueChange = { newCategoryName = it.replace("\n", "").take(12) },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                    keyboardActions = KeyboardActions(onDone = { submitNewCategory() }),
+                                    textStyle = LocalTextStyle.current.copy(
+                                        fontSize = 15.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = palette.textPrimary,
+                                    ),
+                                    cursorBrush = SolidColor(palette.accent),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .heightIn(min = 108.dp, max = 200.dp)
-                                        .verticalScroll(rememberScrollState()),
-                                    horizontalSpacing = 8.dp,
-                                    verticalSpacing = 8.dp,
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(EverthingDimens.ChipRadius))
-                                            .background(if (isNoSubSelected) palette.accent else palette.secondaryContainer)
-                                            .clickable {
-                                                if (activeCategoryId != 0L) {
-                                                    dismissAnd {
-                                                        onSelect(activeCategoryId, null)
-                                                        onDismiss()
-                                                    }
+                                        .focusRequester(newCatFocusRequester),
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "选择分类",
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(palette.secondaryContainer)
+                                .clickable { addingCategory = true }
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Icon(
+                                imageVector = IosIcons.Add,
+                                contentDescription = null,
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                            Text(
+                                text = "新建大类",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.textPrimary,
+                            )
+                        }
+                    }
+
+                    // Level 1: Primary category strip (ordered by user's drag-reordered sortOrder)
+                    val catPillShape = if (palette.isVintage) RoundedCornerShape(10.dp) else CircleShape
+                    LazyRow(
+                        state = categoryRowState,
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        lazyRowItems(categories, key = { it.id }) { cat ->
+                            val active = cat.id == activeCategoryId
+                            val vintageBorder = if (palette.isVintage && !active) {
+                                Modifier.border(0.75.dp, palette.frameBorderOuter, catPillShape)
+                            } else {
+                                Modifier
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .clip(catPillShape)
+                                    .background(if (active) palette.accent else palette.card)
+                                    .then(vintageBorder)
+                                    .clickable { activeCategoryId = cat.id }
+                                    .padding(horizontal = 14.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = cat.name,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (active) palette.onAccent else palette.textPrimary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+
+                    // Level 2: Clean grouped list of subcategories (matches Category Management B2)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = activeCategory?.let { "${it.name} · 细分类" } ?: "细分类",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary,
+                            modifier = Modifier.padding(start = 6.dp),
+                        )
+                        IosCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp),
+                            cornerRadius = EverthingDimens.ItemCardRadius,
+                            contentPadding = PaddingValues(0.dp),
+                        ) {
+                            Column(modifier = Modifier.verticalScroll(subScrollState)) {
+                                val isNoSubSelected = activeCategoryId == selectedCategoryId && selectedSubcategory.isNullOrBlank()
+                                CategorySheetRow(
+                                    label = "不设细分类",
+                                    selected = isNoSubSelected,
+                                    subtle = !isNoSubSelected,
+                                    onClick = {
+                                        if (activeCategoryId != 0L) {
+                                            dismissAnd {
+                                                onSelect(activeCategoryId, null)
+                                                onDismiss()
+                                            }
+                                        }
+                                    },
+                                )
+
+                                displayPresets.forEach { sub ->
+                                    IosGroupedDivider()
+                                    val active = activeCategoryId == selectedCategoryId && selectedSubcategory == sub
+                                    CategorySheetRow(
+                                        label = sub,
+                                        selected = active,
+                                        onClick = {
+                                            if (activeCategoryId != 0L) {
+                                                dismissAnd {
+                                                    onSelect(activeCategoryId, sub)
+                                                    onDismiss()
                                                 }
                                             }
-                                            .padding(horizontal = 12.dp, vertical = 7.dp),
-                                    ) {
-                                        Text(
-                                            text = "不设细分类",
-                                            fontSize = 13.sp,
-                                            fontWeight = if (isNoSubSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (isNoSubSelected) palette.onAccent else palette.textSecondary,
-                                        )
-                                    }
-                                    displayPresets.forEach { sub ->
-                                        val active = activeCategoryId == selectedCategoryId && selectedSubcategory == sub
-                                        Box(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(EverthingDimens.ChipRadius))
-                                                .background(if (active) palette.accent else palette.secondaryContainer)
-                                                .clickable {
-                                                    if (activeCategoryId != 0L) {
-                                                        dismissAnd {
-                                                            onSelect(activeCategoryId, sub)
-                                                            onDismiss()
-                                                        }
-                                                    }
-                                                }
-                                                .padding(horizontal = 12.dp, vertical = 7.dp),
-                                        ) {
-                                            Text(
-                                                text = sub,
-                                                fontSize = 13.sp,
-                                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-                                                color = if (active) palette.onAccent else palette.textPrimary,
-                                            )
+                                        },
+                                    )
+                                }
+
+                                IosGroupedDivider()
+
+                                val trimmedCustom = customSubText.trim()
+                                val canSubmitCustom = trimmedCustom.isNotEmpty() && activeCategoryId != 0L
+                                fun submitCustomSub() {
+                                    if (canSubmitCustom) {
+                                        onAddSubcategory(activeCategoryId, trimmedCustom)
+                                        dismissAnd {
+                                            onSelect(activeCategoryId, trimmedCustom)
+                                            onDismiss()
                                         }
                                     }
                                 }
-                            }
 
-                            IosGroupedDivider()
-
-                            val trimmedCustom = customSubText.trim()
-                            val canSubmitCustom = trimmedCustom.isNotEmpty() && activeCategoryId != 0L
-                            fun submitCustomSub() {
-                                if (canSubmitCustom) {
-                                    dismissAnd {
-                                        onSelect(activeCategoryId, trimmedCustom)
-                                        onDismiss()
+                                if (addingCustomSub) {
+                                    val subInputFocus = remember { FocusRequester() }
+                                    LaunchedEffect(Unit) {
+                                        delay(40L)
+                                        subScrollState.animateScrollTo(subScrollState.maxValue)
+                                        runCatching { subInputFocus.requestFocus() }
                                     }
-                                }
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Box(
-                                    modifier = Modifier.weight(1f),
-                                    contentAlignment = Alignment.CenterStart,
-                                ) {
-                                    if (customSubText.isEmpty()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .padding(vertical = 5.dp),
+                                            contentAlignment = Alignment.CenterStart,
+                                        ) {
+                                            if (customSubText.isEmpty()) {
+                                                Text(
+                                                    text = "输入新细分类名称",
+                                                    fontSize = 15.sp,
+                                                    color = palette.textTertiary.copy(alpha = 0.72f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                            }
+                                            BasicTextField(
+                                                value = customSubText,
+                                                onValueChange = { customSubText = it.replace("\n", "").take(12) },
+                                                singleLine = true,
+                                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                                                keyboardActions = KeyboardActions(onDone = { submitCustomSub() }),
+                                                textStyle = LocalTextStyle.current.copy(
+                                                    fontSize = 15.sp,
+                                                    color = palette.textPrimary,
+                                                ),
+                                                cursorBrush = SolidColor(palette.accent),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .focusRequester(subInputFocus),
+                                            )
+                                        }
                                         Text(
-                                            text = "或输入自定义细分类",
+                                            text = "确定",
                                             fontSize = 14.sp,
-                                            color = palette.textTertiary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (canSubmitCustom) palette.accent else palette.textTertiary.copy(alpha = 0.45f),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable(enabled = canSubmitCustom, onClick = ::submitCustomSub)
+                                                .padding(horizontal = 8.dp, vertical = 6.dp),
                                         )
                                     }
-                                    BasicTextField(
-                                        value = customSubText,
-                                        onValueChange = { customSubText = it.take(12) },
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                                        keyboardActions = KeyboardActions(onDone = { submitCustomSub() }),
-                                        textStyle = LocalTextStyle.current.copy(fontSize = 14.sp, color = palette.textPrimary),
-                                        cursorBrush = SolidColor(palette.accent),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .height(32.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(if (canSubmitCustom) palette.accent else palette.secondaryContainer)
-                                        .clickable(enabled = canSubmitCustom, onClick = ::submitCustomSub)
-                                        .padding(horizontal = 13.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "确定",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (canSubmitCustom) palette.onAccent else palette.textTertiary,
-                                    )
+                                } else {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                addingCustomSub = true
+                                                scope.launch {
+                                                    delay(40L)
+                                                    subScrollState.animateScrollTo(subScrollState.maxValue)
+                                                }
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = IosIcons.Add,
+                                            contentDescription = null,
+                                            tint = palette.accent,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = "添加细分类",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = palette.accent,
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -3213,6 +3192,7 @@ fun CategorySubcategoryPickerSheet(
 private fun CategorySheetRow(
     label: String,
     selected: Boolean,
+    subtle: Boolean = false,
     onClick: () -> Unit,
 ) {
     val palette = LocalEverthingPalette.current
@@ -3220,7 +3200,7 @@ private fun CategorySheetRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .padding(horizontal = 16.dp, vertical = 13.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -3228,14 +3208,14 @@ private fun CategorySheetRow(
             text = label,
             fontSize = 15.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = palette.textPrimary,
+            color = if (subtle) palette.textSecondary else palette.textPrimary,
         )
         if (selected) {
             Icon(
                 imageVector = IosIcons.Check,
                 contentDescription = null,
-                tint = palette.textPrimary,
-                modifier = Modifier.size(18.dp),
+                tint = palette.accent,
+                modifier = Modifier.size(17.dp),
             )
         }
     }
@@ -3335,9 +3315,9 @@ fun IosConfirmSheet(
 }
 
 /**
- * Stamp-album blank slot empty state (works cleanly in both Vintage Stamp and Default skins).
- * Replaces bulky centered CTA buttons with a calm, dashed stamp/card slot where the entire card
- * is tappable when [onClick] is supplied.
+ * Stamp-album blank slot empty state:
+ * - Vintage Stamp skin: genuine serrated blank postage stamp with letterpress double frame & edge grains
+ * - Default Minimal skin: calm hairline-framed card aligned with Hero & item card geometry
  */
 @Composable
 fun BlankStampSlotCard(
@@ -3349,137 +3329,144 @@ fun BlankStampSlotCard(
     val palette = LocalEverthingPalette.current
     val interactionSource = remember { MutableInteractionSource() }
     val isVintage = palette.isVintage
-    val cornerRadius = if (isVintage) 10.dp else 20.dp
-    val shape = RoundedCornerShape(cornerRadius)
-    val fillColor = if (isVintage) {
-        palette.card.copy(alpha = if (palette.isDark) 0.42f else 0.56f)
-    } else {
-        palette.card.copy(alpha = if (palette.isDark) 0.48f else 0.65f)
-    }
-    val outerStrokeColor = if (isVintage) {
-        palette.frameBorderOuter.copy(alpha = if (palette.isDark) 0.55f else 0.62f)
-    } else {
-        palette.textTertiary.copy(alpha = if (palette.isDark) 0.34f else 0.32f)
-    }
-    val innerStrokeColor = if (isVintage) {
-        palette.frameBorderInner.copy(alpha = if (palette.isDark) 0.45f else 0.52f)
-    } else {
-        Color.Transparent
-    }
-    val cornerMarkColor = if (isVintage) {
-        palette.stampPostmark.copy(alpha = if (palette.isDark) 0.32f else 0.36f)
-    } else {
-        Color.Transparent
-    }
+    val cardHeight = if (hint != null) 160.dp else 132.dp
 
-    val interactiveModifier = if (onClick != null) {
-        Modifier
-            .iosPressScale(interactionSource = interactionSource, pressedScale = 0.985f)
-            .clip(shape)
-            .clickable(
-                interactionSource = interactionSource,
-                indication = LocalIndication.current,
-                onClick = onClick,
-            )
-    } else {
-        Modifier.clip(shape)
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(top = 6.dp)
-            .height(if (hint != null) 156.dp else 132.dp)
-            .then(interactiveModifier)
-            .drawWithCache {
-                val cr = CornerRadius(cornerRadius.toPx(), cornerRadius.toPx())
-                val outerDash = PathEffect.dashPathEffect(
-                    if (isVintage) {
-                        floatArrayOf(5.dp.toPx(), 4.5.dp.toPx())
-                    } else {
-                        floatArrayOf(6.dp.toPx(), 5.dp.toPx())
-                    },
-                    0f,
+    if (isVintage) {
+        val paperFill = palette.card.copy(alpha = if (palette.isDark) 0.90f else 0.96f)
+        val pressInkColor = if (palette.isDark) {
+            Color(0xFFCBB89E).copy(alpha = 0.50f)
+        } else {
+            Color(0xFF7D6955).copy(alpha = 0.54f)
+        }
+        val interactiveModifier = if (onClick != null) {
+            Modifier
+                .iosPressScale(interactionSource = interactionSource, pressedScale = 0.985f)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClick = onClick,
                 )
-                val outerStroke = Stroke(width = 1.dp.toPx(), pathEffect = outerDash)
-                val innerInset = 7.dp.toPx()
-                val innerCr = CornerRadius(4.dp.toPx(), 4.dp.toPx())
-                val innerStroke = Stroke(width = 0.65.dp.toPx())
-                val innerPressBreak = Stroke(
-                    width = 0.65.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(
-                        floatArrayOf(0.9.dp.toPx(), 12.dp.toPx(), 1.1.dp.toPx(), 19.dp.toPx()),
-                        3.dp.toPx(),
-                    ),
-                )
-                val pressBreakColor = palette.card.copy(alpha = 0.32f)
-                val pmRadius = 15.dp.toPx()
-                val pmCenter = Offset(size.width - 24.dp.toPx(), 24.dp.toPx())
-                val pmStroke = Stroke(width = 0.9.dp.toPx())
-                val pmInnerStroke = Stroke(width = 0.55.dp.toPx())
+        } else {
+            Modifier
+        }
 
-                onDrawBehind {
-                    drawRoundRect(color = fillColor, cornerRadius = cr)
-                    drawRoundRect(
-                        color = outerStrokeColor,
-                        topLeft = Offset(0.5.dp.toPx(), 0.5.dp.toPx()),
-                        size = Size(size.width - 1.dp.toPx(), size.height - 1.dp.toPx()),
-                        cornerRadius = cr,
-                        style = outerStroke,
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
+                .height(cardHeight)
+                .then(interactiveModifier)
+                .vintageStampPaperSurface(
+                    paperColor = paperFill,
+                    edgeColor = palette.frameBorderInner,
+                    isDark = palette.isDark,
+                    toothRadius = 3.2.dp,
+                    toothPitch = 10.5.dp,
+                )
+                .vintageStampInnerFrame(
+                    inkColor = pressInkColor,
+                    paperColor = paperFill,
+                    inset = 10.dp,
+                    bottomInset = 10.dp,
+                    seed = title.hashCode(),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 28.dp),
+            ) {
+                if (onClick != null) {
+                    Icon(
+                        imageVector = IosIcons.Add,
+                        contentDescription = null,
+                        tint = pressInkColor.copy(alpha = 0.78f),
+                        modifier = Modifier.size(16.dp),
                     )
-                    if (isVintage && size.width > innerInset * 4f && size.height > innerInset * 4f) {
-                        drawRoundRect(
-                            color = innerStrokeColor,
-                            topLeft = Offset(innerInset, innerInset),
-                            size = Size(size.width - innerInset * 2f, size.height - innerInset * 2f),
-                            cornerRadius = innerCr,
-                            style = innerStroke,
-                        )
-                        drawRoundRect(
-                            color = pressBreakColor,
-                            topLeft = Offset(innerInset, innerInset),
-                            size = Size(size.width - innerInset * 2f, size.height - innerInset * 2f),
-                            cornerRadius = innerCr,
-                            style = innerPressBreak,
-                        )
-                        // Subtle album corner postmark ring
-                        drawCircle(
-                            color = cornerMarkColor,
-                            radius = pmRadius,
-                            center = pmCenter,
-                            style = pmStroke,
-                        )
-                        drawCircle(
-                            color = cornerMarkColor.copy(alpha = cornerMarkColor.alpha * 0.7f),
-                            radius = pmRadius * 0.66f,
-                            center = pmCenter,
-                            style = pmInnerStroke,
+                }
+                Text(
+                    text = title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    letterSpacing = 1.2.sp,
+                    color = palette.textSecondary.copy(alpha = 0.88f),
+                    textAlign = TextAlign.Center,
+                )
+                if (!hint.isNullOrBlank()) {
+                    Text(
+                        text = hint,
+                        fontSize = 12.sp,
+                        color = palette.textTertiary.copy(alpha = 0.82f),
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    } else {
+        val cornerRadius = EverthingDimens.ItemCardRadius
+        val shape = RoundedCornerShape(cornerRadius)
+        val fillColor = palette.card.copy(alpha = if (palette.isDark) 0.72f else 0.86f)
+        val borderColor = palette.hairline.copy(alpha = if (palette.isDark) 0.85f else 0.9f)
+        val interactiveModifier = if (onClick != null) {
+            Modifier
+                .iosPressScale(interactionSource = interactionSource, pressedScale = 0.985f)
+                .clip(shape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = LocalIndication.current,
+                    onClick = onClick,
+                )
+        } else {
+            Modifier.clip(shape)
+        }
+
+        Box(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp)
+                .height(cardHeight)
+                .then(interactiveModifier)
+                .background(fillColor)
+                .border(0.8.dp, borderColor, shape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 24.dp),
+            ) {
+                if (onClick != null) {
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(palette.secondaryContainer),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = IosIcons.Add,
+                            contentDescription = null,
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(14.dp),
                         )
                     }
                 }
-            },
-        contentAlignment = Alignment.Center,
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-            modifier = Modifier.padding(horizontal = 24.dp),
-        ) {
-            Text(
-                text = title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = if (isVintage) 1.sp else 0.sp,
-                color = palette.textSecondary.copy(alpha = 0.88f),
-                textAlign = TextAlign.Center,
-            )
-            if (!hint.isNullOrBlank()) {
                 Text(
-                    text = hint,
-                    fontSize = 12.sp,
-                    color = palette.textTertiary.copy(alpha = 0.78f),
+                    text = title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.textSecondary.copy(alpha = 0.9f),
                     textAlign = TextAlign.Center,
                 )
+                if (!hint.isNullOrBlank()) {
+                    Text(
+                        text = hint,
+                        fontSize = 12.sp,
+                        color = palette.textTertiary.copy(alpha = 0.82f),
+                        textAlign = TextAlign.Center,
+                    )
+                }
             }
         }
     }

@@ -18,6 +18,7 @@ import com.dalean.everthing.data.storage.BackupPayload
 import com.dalean.everthing.data.storage.ImageStorage
 import com.dalean.everthing.domain.CostCalculator
 import com.dalean.everthing.domain.ItemSubcategoryMatcher
+import com.dalean.everthing.domain.classification.CategoryTaxonomy
 import com.dalean.everthing.reminder.ReminderNotifier
 import com.dalean.everthing.widget.WidgetUpdater
 import kotlinx.coroutines.flow.Flow
@@ -68,16 +69,35 @@ class EverthingRepository(
         }
     }
 
-    suspend fun addCategory(name: String, iconKey: String = ""): Result<Long> = runCatching {
+    suspend fun addCategory(
+        name: String,
+        iconKey: String = "",
+        subcategories: String? = null,
+    ): Result<Long> = runCatching {
         val trimmed = name.trim()
         require(trimmed.isNotEmpty()) { "分类名不能为空" }
         val nextOrder = (dao.getAllCategories().maxOfOrNull { it.sortOrder } ?: -1) + 1
-        dao.insertCategory(CategoryEntity(name = trimmed, iconKey = iconKey, sortOrder = nextOrder))
+        dao.insertCategory(
+            CategoryEntity(
+                name = trimmed,
+                iconKey = iconKey,
+                sortOrder = nextOrder,
+                subcategories = subcategories,
+            )
+        )
     }
 
-    suspend fun updateCategory(category: CategoryEntity): Result<Unit> = runCatching {
+    suspend fun updateCategory(
+        category: CategoryEntity,
+        subcategoryRenames: Map<String, String> = emptyMap(),
+    ): Result<Unit> = runCatching {
         require(category.name.trim().isNotEmpty()) { "分类名不能为空" }
-        dao.updateCategory(category.copy(name = category.name.trim()))
+        val sanitized = category.copy(name = category.name.trim())
+        if (subcategoryRenames.isEmpty()) {
+            dao.updateCategory(sanitized)
+        } else {
+            dao.updateCategoryWithSubcategoryRenames(sanitized, subcategoryRenames)
+        }
     }
 
     suspend fun deleteCategory(category: CategoryEntity): Result<Unit> = runCatching {
@@ -89,15 +109,23 @@ class EverthingRepository(
         dao.deleteCategory(category)
     }
 
-    suspend fun moveCategory(categoryId: Long, moveUp: Boolean): Result<Unit> = runCatching {
-        val list = dao.getAllCategories().toMutableList()
-        val idx = list.indexOfFirst { it.id == categoryId }
-        if (idx == -1) return@runCatching
-        val targetIdx = if (moveUp) idx - 1 else idx + 1
-        if (targetIdx !in list.indices) return@runCatching
-        val moved = list.removeAt(idx)
-        list.add(targetIdx, moved)
-        val reindexed = list.mapIndexed { order, cat -> cat.copy(sortOrder = order) }
+    suspend fun addSubcategoryToCategory(categoryId: Long, subcategory: String): Result<Unit> = runCatching {
+        val clean = subcategory.trim()
+        require(clean.isNotEmpty()) { "细分类名不能为空" }
+        val category = dao.getCategoryById(categoryId) ?: return@runCatching
+        val current = CategoryTaxonomy.presetsFor(category)
+        if (clean in current) return@runCatching
+        val updated = current + clean
+        dao.updateCategory(category.copy(subcategories = updated.joinToString("\n")))
+    }
+
+    suspend fun reorderCategories(orderedCategoryIds: List<Long>): Result<Unit> = runCatching {
+        val list = dao.getAllCategories()
+        val byId = list.associateBy { it.id }
+        val orderedIdsSet = orderedCategoryIds.toSet()
+        val ordered = orderedCategoryIds.mapNotNull { byId[it] }
+        val remaining = list.filter { it.id !in orderedIdsSet }
+        val reindexed = (ordered + remaining).mapIndexed { order, cat -> cat.copy(sortOrder = order) }
         dao.updateCategoryOrders(reindexed)
     }
 

@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
@@ -22,6 +23,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,10 +43,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -53,9 +57,19 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
+import com.dalean.everthing.domain.classification.CategoryTaxonomy
 import com.dalean.everthing.reminder.ReminderNotifier
 import com.dalean.everthing.update.CheckUpdateResult
 import com.dalean.everthing.update.GitHubUpdater
@@ -69,10 +83,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -154,10 +173,10 @@ fun SettingsScreen(
     onSetRemindersEnabled: (Boolean) -> Unit,
     onSetDailyCostTierFilterEnabled: (Boolean) -> Unit,
     onShowMessage: (String, ToastTone) -> Unit = { _, _ -> },
-    onAddCategory: (String, String) -> Unit,
-    onUpdateCategory: (CategoryEntity) -> Unit,
+    onAddCategory: (String, String, String?) -> Unit,
+    onUpdateCategory: (CategoryEntity, Map<String, String>) -> Unit,
     onDeleteCategory: (CategoryEntity) -> Unit,
-    onMoveCategory: (Long, Boolean) -> Unit = { _, _ -> },
+    onReorderCategories: (List<Long>) -> Unit = {},
     onMigrateAndDeleteCategory: (CategoryEntity, Long) -> Unit = { _, _ -> },
     onExportBackupClick: () -> Unit,
     onImportBackupClick: () -> Unit,
@@ -623,9 +642,9 @@ fun SettingsScreen(
             categories = state.categories,
             usageCounts = state.categoryUsageCounts,
             onDismiss = { showCategoryManageSheet = false },
-            onAddCategory = { name -> onAddCategory(name, "") },
+            onAddCategory = { name, subcategories -> onAddCategory(name, "", subcategories) },
             onUpdateCategory = onUpdateCategory,
-            onMoveCategory = onMoveCategory,
+            onReorderCategories = onReorderCategories,
             onRequestDelete = { cat ->
                 val count = state.categoryUsageCounts[cat.id] ?: 0
                 if (count > 0 && state.categories.size > 1) {
@@ -1071,17 +1090,25 @@ private fun CooldownDaysSheet(
     }
 }
 
+private data class EditableSubcategory(
+    val uid: Int,
+    val originalName: String?,
+    val text: String,
+)
+
 @Composable
 private fun CategoryManageSheet(
     categories: List<CategoryEntity>,
     usageCounts: Map<Long, Int>,
     onDismiss: () -> Unit,
-    onAddCategory: (String) -> Unit,
-    onUpdateCategory: (CategoryEntity) -> Unit,
-    onMoveCategory: (Long, Boolean) -> Unit,
+    onAddCategory: (String, String?) -> Unit,
+    onUpdateCategory: (CategoryEntity, Map<String, String>) -> Unit,
+    onReorderCategories: (List<Long>) -> Unit,
     onRequestDelete: (CategoryEntity) -> Unit,
 ) {
     val palette = LocalEverthingPalette.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     var step by remember { mutableStateOf<CategoryManageStep>(CategoryManageStep.List) }
     var hasUnsavedEdit by remember { mutableStateOf(false) }
 
@@ -1097,25 +1124,45 @@ private fun CategoryManageSheet(
         ) { currentStep ->
             when (currentStep) {
                 CategoryManageStep.List -> {
+                    var localCategories by remember { mutableStateOf(categories) }
+                    var draggingId by remember { mutableStateOf<Long?>(null) }
+                    var dragOffsetY by remember { mutableFloatStateOf(0f) }
+                    val rowHeights = remember { mutableStateMapOf<Long, Int>() }
+                    val latestReorder by rememberUpdatedState(onReorderCategories)
+                    val latestCategories by rememberUpdatedState(categories)
+
+                    LaunchedEffect(categories) {
+                        if (draggingId == null) {
+                            localCategories = categories
+                        }
+                    }
+
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .navigationBarsPadding()
                             .padding(horizontal = 20.dp)
                             .padding(bottom = 20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "分类管理",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.textPrimary,
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "分类管理",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    text = "长按拖动排序，轻点编辑名称与细分类",
+                                    fontSize = 12.sp,
+                                    color = palette.textTertiary,
+                                )
+                            }
                             Row(
                                 modifier = Modifier
                                     .clip(CircleShape)
@@ -1129,7 +1176,7 @@ private fun CategoryManageSheet(
                                     imageVector = IosIcons.Add,
                                     contentDescription = null,
                                     tint = palette.textPrimary,
-                                    modifier = Modifier.size(15.dp),
+                                    modifier = Modifier.size(14.dp),
                                 )
                                 Text(
                                     text = "新增",
@@ -1140,85 +1187,165 @@ private fun CategoryManageSheet(
                             }
                         }
 
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 420.dp)
-                                .verticalScroll(rememberScrollState()),
+                        IosCard(
+                            modifier = Modifier.fillMaxWidth(),
+                            cornerRadius = EverthingDimens.ItemCardRadius,
+                            contentPadding = PaddingValues(0.dp),
                         ) {
-                            IosCard(
-                                modifier = Modifier.fillMaxWidth(),
-                                cornerRadius = EverthingDimens.ItemCardRadius,
-                                contentPadding = PaddingValues(0.dp),
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 420.dp),
+                                userScrollEnabled = draggingId == null,
                             ) {
-                                categories.forEachIndexed { idx, cat ->
-                                    if (idx > 0) IosGroupedDivider()
+                                itemsIndexed(
+                                    items = localCategories,
+                                    key = { _, cat -> cat.id },
+                                ) { idx, cat ->
                                     val count = usageCounts[cat.id] ?: 0
-                                    val canMoveUp = idx > 0
-                                    val canMoveDown = idx < categories.lastIndex
-                                    Row(
+                                    val isDragging = draggingId == cat.id
+                                    val liftScale by animateFloatAsState(
+                                        targetValue = if (isDragging) 1.02f else 1f,
+                                        animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
+                                        label = "catDragScale",
+                                    )
+                                    val liftElevation by animateDpAsState(
+                                        targetValue = if (isDragging) 6.dp else 0.dp,
+                                        animationSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
+                                        label = "catDragElev",
+                                    )
+                                    val placementMod = if (isDragging) {
+                                        Modifier
+                                    } else {
+                                        Modifier.animateItem(
+                                            placementSpec = EverthingMotion.snappySpring(isVintage = palette.isVintage),
+                                        )
+                                    }
+
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable { step = CategoryManageStep.Edit(cat) }
-                                            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                            .then(placementMod)
+                                            .zIndex(if (isDragging) 1f else 0f)
+                                            .onSizeChanged { rowHeights[cat.id] = it.height }
+                                            .graphicsLayer {
+                                                translationY = if (isDragging) dragOffsetY else 0f
+                                                scaleX = liftScale
+                                                scaleY = liftScale
+                                                shadowElevation = with(density) { liftElevation.toPx() }
+                                            }
+                                            .background(
+                                                if (isDragging) palette.card else Color.Transparent,
+                                            )
+                                            .pointerInput(cat.id) {
+                                                detectDragGesturesAfterLongPress(
+                                                    onDragStart = {
+                                                        draggingId = cat.id
+                                                        dragOffsetY = 0f
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    },
+                                                    onDrag = { change, dragAmount ->
+                                                        change.consume()
+                                                        dragOffsetY += dragAmount.y
+                                                        val curIdx = localCategories.indexOfFirst { it.id == cat.id }
+                                                        if (curIdx != -1) {
+                                                            val curH = (rowHeights[cat.id] ?: 132).coerceAtLeast(1)
+                                                            if (dragOffsetY > curH * 0.55f && curIdx < localCategories.lastIndex) {
+                                                                val nextId = localCategories[curIdx + 1].id
+                                                                val nextH = (rowHeights[nextId] ?: curH).coerceAtLeast(1)
+                                                                val updated = localCategories.toMutableList()
+                                                                val moved = updated.removeAt(curIdx)
+                                                                updated.add(curIdx + 1, moved)
+                                                                localCategories = updated
+                                                                dragOffsetY -= nextH
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            } else if (dragOffsetY < -curH * 0.55f && curIdx > 0) {
+                                                                val prevId = localCategories[curIdx - 1].id
+                                                                val prevH = (rowHeights[prevId] ?: curH).coerceAtLeast(1)
+                                                                val updated = localCategories.toMutableList()
+                                                                val moved = updated.removeAt(curIdx)
+                                                                updated.add(curIdx - 1, moved)
+                                                                localCategories = updated
+                                                                dragOffsetY += prevH
+                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            } else {
+                                                                if (curIdx == 0 && dragOffsetY < 0f) {
+                                                                    dragOffsetY = dragOffsetY.coerceAtLeast(-24f)
+                                                                } else if (curIdx == localCategories.lastIndex && dragOffsetY > 0f) {
+                                                                    dragOffsetY = dragOffsetY.coerceAtMost(24f)
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    onDragEnd = {
+                                                        val orderedIds = localCategories.map { it.id }
+                                                        draggingId = null
+                                                        dragOffsetY = 0f
+                                                        if (orderedIds != latestCategories.map { it.id }) {
+                                                            latestReorder(orderedIds)
+                                                        }
+                                                    },
+                                                    onDragCancel = {
+                                                        draggingId = null
+                                                        dragOffsetY = 0f
+                                                        localCategories = latestCategories
+                                                    },
+                                                )
+                                            },
                                     ) {
+                                        if (idx > 0 && !isDragging) {
+                                            IosGroupedDivider()
+                                        }
                                         Row(
                                             modifier = Modifier
-                                                .weight(1f)
-                                                .padding(end = 6.dp),
+                                                .fillMaxWidth()
+                                                .clickable(enabled = draggingId == null) {
+                                                    step = CategoryManageStep.Edit(cat)
+                                                }
+                                                .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
                                         ) {
-                                            Text(
-                                                text = cat.name,
-                                                fontSize = 15.sp,
-                                                color = palette.textPrimary,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false),
-                                            )
-                                            Text(
-                                                text = "$count 项",
-                                                fontSize = 12.sp,
-                                                color = if (count > 0) palette.textSecondary else palette.textTertiary,
-                                            )
-                                        }
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            IconButton(
-                                                onClick = { onMoveCategory(cat.id, true) },
-                                                enabled = canMoveUp,
-                                                modifier = Modifier.size(36.dp),
+                                            Row(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .padding(end = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             ) {
                                                 Icon(
-                                                    imageVector = IosIcons.ChevronUp,
-                                                    contentDescription = "上移",
-                                                    tint = if (canMoveUp) palette.textSecondary else palette.textTertiary.copy(alpha = 0.3f),
-                                                    modifier = Modifier.size(20.dp),
+                                                    imageVector = IosIcons.DragHandle,
+                                                    contentDescription = "长按拖动排序",
+                                                    tint = palette.textTertiary.copy(
+                                                        alpha = if (isDragging) 0.9f else 0.45f,
+                                                    ),
+                                                    modifier = Modifier.size(16.dp),
                                                 )
-                                            }
-                                            IconButton(
-                                                onClick = { onMoveCategory(cat.id, false) },
-                                                enabled = canMoveDown,
-                                                modifier = Modifier.size(36.dp),
-                                            ) {
-                                                Icon(
-                                                    imageVector = IosIcons.ChevronDown,
-                                                    contentDescription = "下移",
-                                                    tint = if (canMoveDown) palette.textSecondary else palette.textTertiary.copy(alpha = 0.3f),
-                                                    modifier = Modifier.size(20.dp),
+                                                Text(
+                                                    text = cat.name,
+                                                    fontSize = 15.sp,
+                                                    fontWeight = if (isDragging) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = palette.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false),
+                                                )
+                                                Text(
+                                                    text = "$count 项",
+                                                    fontSize = 12.sp,
+                                                    color = if (count > 0) palette.textSecondary else palette.textTertiary,
                                                 )
                                             }
                                             IconButton(
                                                 onClick = { onRequestDelete(cat) },
-                                                modifier = Modifier.size(36.dp),
+                                                enabled = draggingId == null,
+                                                modifier = Modifier.size(34.dp),
                                             ) {
                                                 Icon(
                                                     imageVector = IosIcons.Trash,
                                                     contentDescription = "删除",
-                                                    tint = palette.textTertiary,
-                                                    modifier = Modifier.size(17.dp),
+                                                    tint = palette.textTertiary.copy(alpha = 0.78f),
+                                                    modifier = Modifier.size(16.dp),
                                                 )
                                             }
                                         }
@@ -1232,12 +1359,71 @@ private fun CategoryManageSheet(
                 is CategoryManageStep.Edit -> {
                     val existing = currentStep.existing
                     val initialName = existing?.name ?: ""
-                    var name by remember(existing?.id) { mutableStateOf(initialName) }
-                    androidx.compose.runtime.LaunchedEffect(name, initialName) {
-                        hasUnsavedEdit = name.trim() != initialName.trim()
+                    val initialSubs = remember(existing?.id, existing?.name, existing?.subcategories) {
+                        if (existing != null) CategoryTaxonomy.presetsFor(existing) else emptyList()
                     }
-                    androidx.compose.runtime.DisposableEffect(Unit) {
+                    var name by remember(existing?.id) { mutableStateOf(initialName) }
+                    val subRows = remember(existing?.id) {
+                        mutableStateListOf<EditableSubcategory>().apply {
+                            initialSubs.forEachIndexed { idx, s ->
+                                add(EditableSubcategory(uid = idx, originalName = s, text = s))
+                            }
+                        }
+                    }
+                    var nextUid by remember(existing?.id) { mutableIntStateOf(initialSubs.size) }
+                    var focusTargetUid by remember(existing?.id) { mutableStateOf<Int?>(null) }
+                    val editScrollState = rememberScrollState()
+                    val editScope = rememberCoroutineScope()
+
+                    val defaultPresetsForName = remember(name) {
+                        CategoryTaxonomy.presetsFor(name.trim())
+                    }
+                    val cleanedCurrentSubs = subRows.map { it.text.trim() }.filter { it.isNotEmpty() }
+                    val canSave = name.trim().isNotEmpty()
+                    val showRestoreDefault = existing != null &&
+                        defaultPresetsForName.isNotEmpty() &&
+                        cleanedCurrentSubs != defaultPresetsForName
+
+                    LaunchedEffect(name, cleanedCurrentSubs, initialName, initialSubs) {
+                        hasUnsavedEdit = name.trim() != initialName.trim() || cleanedCurrentSubs != initialSubs
+                    }
+                    DisposableEffect(Unit) {
                         onDispose { hasUnsavedEdit = false }
+                    }
+
+                    fun saveAndBack() {
+                        val trimmed = name.trim()
+                        if (trimmed.isEmpty()) return
+                        val finalSubs = mutableListOf<String>()
+                        val seen = mutableSetOf<String>()
+                        val renames = linkedMapOf<String, String>()
+                        for (row in subRows) {
+                            val clean = row.text.trim()
+                            if (clean.isEmpty()) continue
+                            if (row.originalName != null && row.originalName != clean) {
+                                renames[row.originalName] = clean
+                            }
+                            if (seen.add(clean)) {
+                                finalSubs.add(clean)
+                            }
+                        }
+                        val defaults = CategoryTaxonomy.presetsFor(trimmed)
+                        val encodedSubs: String? = if (finalSubs == defaults && defaults.isNotEmpty()) {
+                            null
+                        } else if (existing == null && finalSubs.isEmpty()) {
+                            null
+                        } else {
+                            finalSubs.joinToString("\n")
+                        }
+                        if (existing == null) {
+                            onAddCategory(trimmed, encodedSubs)
+                        } else {
+                            onUpdateCategory(
+                                existing.copy(name = trimmed, subcategories = encodedSubs),
+                                renames,
+                            )
+                        }
+                        step = CategoryManageStep.List
                     }
 
                     Column(
@@ -1249,69 +1435,250 @@ private fun CategoryManageSheet(
                             .padding(bottom = 20.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(palette.secondaryContainer)
-                                    .clickable { step = CategoryManageStep.List },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = IosIcons.ChevronLeft,
-                                    contentDescription = "返回",
-                                    tint = palette.textPrimary,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = if (existing == null) "新增分类" else "编辑分类",
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.textPrimary,
-                            )
-                        }
-
-                        IosCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            cornerRadius = EverthingDimens.ItemCardRadius,
-                            contentPadding = PaddingValues(0.dp),
-                        ) {
-                            IosFormInputRow(
-                                label = "名称",
-                                value = name,
-                                onValueChange = { name = it.take(12) },
-                                placeholder = "输入分类名",
-                            )
-                        }
-
-                        Button(
-                            onClick = {
-                                val trimmed = name.trim()
-                                if (trimmed.isNotEmpty()) {
-                                    if (existing == null) {
-                                        onAddCategory(trimmed)
-                                    } else {
-                                        onUpdateCategory(existing.copy(name = trimmed))
-                                    }
-                                    step = CategoryManageStep.List
-                                }
-                            },
+                        // Classic iOS navigation bar: 返回 / 编辑分类 / 完成 (no stray < icon)
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(50.dp),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = palette.accent,
-                                contentColor = palette.onAccent,
-                            ),
+                                .heightIn(min = 34.dp),
                         ) {
-                            Text("保存", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = "返回",
+                                fontSize = 15.sp,
+                                color = palette.textSecondary,
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { step = CategoryManageStep.List }
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                            )
+                            Text(
+                                text = if (existing == null) "新增分类" else "编辑分类",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.textPrimary,
+                                modifier = Modifier.align(Alignment.Center),
+                            )
+                            Text(
+                                text = "完成",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (canSave) palette.accent else palette.textTertiary.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .align(Alignment.CenterEnd)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(enabled = canSave) { saveAndBack() }
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                            )
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 440.dp)
+                                .verticalScroll(editScrollState),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            // Section 1: Primary category name
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "大类名称",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.textSecondary,
+                                    modifier = Modifier.padding(start = 6.dp),
+                                )
+                                IosCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    cornerRadius = EverthingDimens.ItemCardRadius,
+                                    contentPadding = PaddingValues(0.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                                        contentAlignment = Alignment.CenterStart,
+                                    ) {
+                                        if (name.isEmpty()) {
+                                            Text(
+                                                text = "输入大类名称",
+                                                fontSize = 15.5.sp,
+                                                color = palette.textTertiary.copy(alpha = 0.72f),
+                                            )
+                                        }
+                                        BasicTextField(
+                                            value = name,
+                                            onValueChange = { name = it.take(12) },
+                                            singleLine = true,
+                                            textStyle = LocalTextStyle.current.copy(
+                                                fontSize = 15.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = palette.textPrimary,
+                                            ),
+                                            cursorBrush = SolidColor(palette.accent),
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Section 2: Subcategories grouped list with inline tap-to-rename (B2)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "细分类 · ${cleanedCurrentSubs.size}",
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = palette.textSecondary,
+                                    )
+                                    if (showRestoreDefault) {
+                                        Text(
+                                            text = "恢复默认",
+                                            fontSize = 12.5.sp,
+                                            color = palette.textTertiary,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable {
+                                                    subRows.clear()
+                                                    defaultPresetsForName.forEach { defName ->
+                                                        subRows.add(
+                                                            EditableSubcategory(
+                                                                uid = nextUid++,
+                                                                originalName = if (defName in initialSubs) defName else null,
+                                                                text = defName,
+                                                            )
+                                                        )
+                                                    }
+                                                }
+                                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                                        )
+                                    }
+                                }
+
+                                IosCard(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    cornerRadius = EverthingDimens.ItemCardRadius,
+                                    contentPadding = PaddingValues(0.dp),
+                                ) {
+                                    subRows.forEachIndexed { idx, row ->
+                                        key(row.uid) {
+                                            if (idx > 0) IosGroupedDivider()
+                                            val focusRequester = remember { FocusRequester() }
+                                            LaunchedEffect(focusTargetUid) {
+                                                if (focusTargetUid == row.uid) {
+                                                    focusRequester.requestFocus()
+                                                    focusTargetUid = null
+                                                }
+                                            }
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .padding(vertical = 7.dp),
+                                                    contentAlignment = Alignment.CenterStart,
+                                                ) {
+                                                    if (row.text.isEmpty()) {
+                                                        Text(
+                                                            text = "输入细分类名称",
+                                                            fontSize = 15.sp,
+                                                            color = palette.textTertiary.copy(alpha = 0.72f),
+                                                        )
+                                                    }
+                                                    BasicTextField(
+                                                        value = row.text,
+                                                        onValueChange = { updatedText ->
+                                                            val pos = subRows.indexOfFirst { it.uid == row.uid }
+                                                            if (pos != -1) {
+                                                                subRows[pos] = subRows[pos].copy(
+                                                                    text = updatedText.replace("\n", "").take(12),
+                                                                )
+                                                            }
+                                                        },
+                                                        singleLine = true,
+                                                        textStyle = LocalTextStyle.current.copy(
+                                                            fontSize = 15.sp,
+                                                            color = palette.textPrimary,
+                                                        ),
+                                                        cursorBrush = SolidColor(palette.accent),
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .focusRequester(focusRequester),
+                                                    )
+                                                }
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(CircleShape)
+                                                        .clickable {
+                                                            val pos = subRows.indexOfFirst { it.uid == row.uid }
+                                                            if (pos != -1) {
+                                                                subRows.removeAt(pos)
+                                                            }
+                                                        },
+                                                    contentAlignment = Alignment.Center,
+                                                ) {
+                                                    Icon(
+                                                        imageVector = IosIcons.Minus,
+                                                        contentDescription = "移除细分类",
+                                                        tint = palette.textTertiary.copy(alpha = 0.72f),
+                                                        modifier = Modifier.size(15.dp),
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (subRows.isNotEmpty()) {
+                                        IosGroupedDivider()
+                                    }
+
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                val createdUid = nextUid++
+                                                subRows.add(
+                                                    EditableSubcategory(
+                                                        uid = createdUid,
+                                                        originalName = null,
+                                                        text = "",
+                                                    )
+                                                )
+                                                focusTargetUid = createdUid
+                                                editScope.launch {
+                                                    delay(40)
+                                                    editScrollState.animateScrollTo(editScrollState.maxValue)
+                                                }
+                                            }
+                                            .padding(horizontal = 16.dp, vertical = 13.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = IosIcons.Add,
+                                            contentDescription = null,
+                                            tint = palette.accent,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = "添加细分类",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = palette.accent,
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

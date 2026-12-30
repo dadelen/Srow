@@ -119,6 +119,7 @@ fun BatchOcrScreen(
     uris: List<Uri>,
     categories: List<CategoryEntity>,
     onAddCategory: (String, onCreated: (Long) -> Unit) -> Unit,
+    onAddSubcategory: (Long, String) -> Unit = { _, _ -> },
     onSaveAsset: (ItemEntity) -> Unit,
     onClose: () -> Unit,
     isExiting: Boolean = false,
@@ -535,6 +536,7 @@ fun BatchOcrScreen(
                         )
                     }
                 },
+                onAddSubcategory = onAddSubcategory,
                 onDismiss = { categoryPickerDraftId = null },
             )
         }

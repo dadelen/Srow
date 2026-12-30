@@ -486,15 +486,24 @@ class MainViewModel(
         }
     }
 
-    fun addCategory(name: String, iconKey: String, onResult: (Result<Long>) -> Unit = {}) {
+    fun addCategory(
+        name: String,
+        iconKey: String,
+        subcategories: String? = null,
+        onResult: (Result<Long>) -> Unit = {},
+    ) {
         viewModelScope.launch {
-            onResult(repository.addCategory(name, iconKey))
+            onResult(repository.addCategory(name, iconKey, subcategories))
         }
     }
 
-    fun updateCategory(category: CategoryEntity, onResult: (Result<Unit>) -> Unit = {}) {
+    fun updateCategory(
+        category: CategoryEntity,
+        subcategoryRenames: Map<String, String> = emptyMap(),
+        onResult: (Result<Unit>) -> Unit = {},
+    ) {
         viewModelScope.launch {
-            onResult(repository.updateCategory(category))
+            onResult(repository.updateCategory(category, subcategoryRenames))
         }
     }
 
@@ -525,8 +534,12 @@ class MainViewModel(
         viewModelScope.launch { settingsStore.setDailyCostTierFilterEnabled(enabled) }
     }
 
-    fun moveCategory(categoryId: Long, moveUp: Boolean) {
-        viewModelScope.launch { repository.moveCategory(categoryId, moveUp) }
+    fun addSubcategoryToCategory(categoryId: Long, subcategory: String) {
+        viewModelScope.launch { repository.addSubcategoryToCategory(categoryId, subcategory) }
+    }
+
+    fun reorderCategories(orderedCategoryIds: List<Long>) {
+        viewModelScope.launch { repository.reorderCategories(orderedCategoryIds) }
     }
 
     fun migrateAndDeleteCategory(

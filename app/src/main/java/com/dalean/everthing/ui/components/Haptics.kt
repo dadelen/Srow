@@ -25,4 +25,14 @@ object Haptics {
         }
         view.performHapticFeedback(constant)
     }
+
+    /** Crisp mechanical tick for wheel pickers (Android 14+ SEGMENT_FREQUENT_TICK, fallback CLOCK_TICK). */
+    fun wheelTick(view: View) {
+        val constant = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
+        } else {
+            HapticFeedbackConstants.CLOCK_TICK
+        }
+        view.performHapticFeedback(constant)
+    }
 }

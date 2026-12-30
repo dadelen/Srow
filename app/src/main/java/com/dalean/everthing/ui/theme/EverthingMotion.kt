@@ -44,6 +44,7 @@ object EverthingMotion {
     val IosEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
     val PageEase = CubicBezierEasing(0.19f, 1f, 0.22f, 1f)
     val FastOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+    val GentleEase = CubicBezierEasing(0.22f, 0.72f, 0.32f, 1f)
 
     const val DURATION_MICRO = 180
     const val DURATION_FAST = 240
@@ -118,7 +119,8 @@ object EverthingMotion {
         tween(durationMillis = if (isVintage) 360 else 400, easing = IosEase)
 
     /**
-     * Vertical rolling transition for individual digits (NumberFlow-inspired).
+     * Weighted spring vertical rolling transition for individual digits (NumberFlow-inspired),
+     * calibrated to match Stow's silky iOS deceleration tail (~440ms settle) without rushing.
      * Increasing values roll upward (old exits top, new enters bottom);
      * decreasing values roll downward (old exits bottom, new enters top).
      */
@@ -126,24 +128,27 @@ object EverthingMotion {
         increasing: Boolean,
         isVintage: Boolean = false,
     ): ContentTransform {
-        val enterDuration = if (isVintage) 240 else 280
-        val exitDuration = if (isVintage) 170 else 200
-        val travelFraction = if (isVintage) 0.78f else 0.92f
-        val enterSlide = slideInVertically(
-            animationSpec = tween(durationMillis = enterDuration, easing = IosEase),
-        ) { fullHeight ->
+        val rollSpring = spring(
+            dampingRatio = if (isVintage) 0.98f else 0.93f,
+            stiffness = if (isVintage) 240f else 220f,
+            visibilityThreshold = IntOffset.VisibilityThreshold,
+        )
+        val travelFraction = if (isVintage) 0.85f else 0.95f
+        val enterSlide = slideInVertically(animationSpec = rollSpring) { fullHeight ->
             val offset = (fullHeight * travelFraction).toInt().coerceAtLeast(1)
             if (increasing) offset else -offset
         }
-        val exitSlide = slideOutVertically(
-            animationSpec = tween(durationMillis = exitDuration, easing = FastOut),
-        ) { fullHeight ->
+        val exitSlide = slideOutVertically(animationSpec = rollSpring) { fullHeight ->
             val offset = (fullHeight * travelFraction).toInt().coerceAtLeast(1)
             if (increasing) -offset else offset
         }
         return ContentTransform(
-            targetContentEnter = enterSlide + fadeIn(tween(enterDuration - 40, easing = FastOut)),
-            initialContentExit = exitSlide + fadeOut(tween(exitDuration - 20, easing = FastOut)),
+            targetContentEnter = enterSlide + fadeIn(
+                tween(durationMillis = 280, delayMillis = 40, easing = FastOut),
+            ),
+            initialContentExit = exitSlide + fadeOut(
+                tween(durationMillis = 220, easing = FastOut),
+            ),
             sizeTransform = SizeTransform(clip = true) { _, _ ->
                 spatialSpring(isVintage = isVintage, visibilityThreshold = IntSize.VisibilityThreshold)
             },

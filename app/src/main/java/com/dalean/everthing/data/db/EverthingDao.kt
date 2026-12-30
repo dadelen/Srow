@@ -28,6 +28,9 @@ interface EverthingDao {
     @Query("SELECT * FROM categories ORDER BY sortOrder ASC, id ASC")
     suspend fun getAllCategories(): List<CategoryEntity>
 
+    @Query("SELECT * FROM categories WHERE id = :id LIMIT 1")
+    suspend fun getCategoryById(id: Long): CategoryEntity?
+
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insertCategory(category: CategoryEntity): Long
 
@@ -43,6 +46,37 @@ interface EverthingDao {
     @Transaction
     suspend fun updateCategoryOrders(categories: List<CategoryEntity>) {
         categories.forEach { updateCategory(it) }
+    }
+
+    @Query("UPDATE items SET subcategory = :newName WHERE categoryId = :categoryId AND subcategory = :oldName")
+    suspend fun renameItemSubcategory(categoryId: Long, oldName: String, newName: String)
+
+    @Query("UPDATE wishlist_items SET subcategory = :newName WHERE categoryId = :categoryId AND subcategory = :oldName")
+    suspend fun renameWishlistSubcategory(categoryId: Long, oldName: String, newName: String)
+
+    @Transaction
+    suspend fun updateCategoryWithSubcategoryRenames(
+        category: CategoryEntity,
+        subcategoryRenames: Map<String, String>,
+    ) {
+        updateCategory(category)
+        val validPairs = subcategoryRenames.entries
+            .map { (oldName, newName) -> oldName.trim() to newName.trim() }
+            .filter { (oldName, newName) -> oldName.isNotEmpty() && newName.isNotEmpty() && oldName != newName }
+        if (validPairs.isEmpty()) return
+
+        // Two-phase rename via unique temporary placeholders prevents chain/swap collisions (e.g. A->B & B->C)
+        val staged = validPairs.mapIndexed { idx, (oldName, newName) ->
+            Triple(oldName, "__stow_sub_rename_${category.id}_${idx}__", newName)
+        }
+        for ((oldName, tempName, _) in staged) {
+            renameItemSubcategory(category.id, oldName, tempName)
+            renameWishlistSubcategory(category.id, oldName, tempName)
+        }
+        for ((_, tempName, newName) in staged) {
+            renameItemSubcategory(category.id, tempName, newName)
+            renameWishlistSubcategory(category.id, tempName, newName)
+        }
     }
 
     @Transaction

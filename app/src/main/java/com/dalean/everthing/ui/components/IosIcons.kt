@@ -263,4 +263,20 @@ object IosIcons {
         )
     }
 
+    // dots-six-vertical (bold — subtle drag-to-reorder handle)
+    val DragHandle: ImageVector by lazy {
+        phosphorIcon(
+            "DragHandle",
+            "M108,60A16,16,0,1,1,92,44,16,16,0,0,1,108,60Zm56,16a16,16,0,1,0-16-16A16,16,0,0,0,164,76ZM92,112a16,16,0,1,0,16,16A16,16,0,0,0,92,112Zm72,0a16,16,0,1,0,16,16A16,16,0,0,0,164,112ZM92,180a16,16,0,1,0,16,16A16,16,0,0,0,92,180Zm72,0a16,16,0,1,0,16,16A16,16,0,0,0,164,180Z",
+        )
+    }
+
+    // minus (regular — clean row removal action)
+    val Minus: ImageVector by lazy {
+        phosphorIcon(
+            "Minus",
+            "M224,128a8,8,0,0,1-8,8H40a8,8,0,0,1,0-16H216A8,8,0,0,1,224,128Z",
+        )
+    }
+
 }

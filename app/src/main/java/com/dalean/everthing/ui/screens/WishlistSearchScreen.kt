@@ -487,7 +487,6 @@ fun WishlistSearchScreen(
                 items(results, key = { it.wishlist.id }) { entry ->
                     WishlistCard(
                         entry = entry,
-                        realityCheck = state.wishlistRealityChecks[entry.wishlist.id],
                         imageFile = resolveImage(entry.wishlist.imagePath),
                         onClick = {
                             dismissIme()

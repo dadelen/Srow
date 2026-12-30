@@ -163,7 +163,7 @@ class MainActivity : ComponentActivity() {
 
             val windowBgColor = when (appSkin) {
                 AppSkin.DEFAULT -> if (isDark) android.graphics.Color.BLACK else 0xFFF2F2F7.toInt()
-                AppSkin.VINTAGE_STAMP -> if (isDark) 0xFF1A1613.toInt() else 0xFFF3ECE0.toInt()
+                AppSkin.VINTAGE_STAMP -> if (isDark) 0xFF181715.toInt() else 0xFFF4F1EA.toInt()
             }
             var lastWindowBgColor by remember { mutableIntStateOf(0) }
             SideEffect {
@@ -746,8 +746,8 @@ private fun EverthingAppRoot(
                                     snackbarHostState.showIosToast(msg, tone)
                                 }
                             },
-                            onAddCategory = { name, iconKey ->
-                                viewModel.addCategory(name, iconKey) { res ->
+                            onAddCategory = { name, iconKey, subcategories ->
+                                viewModel.addCategory(name, iconKey, subcategories) { res ->
                                     if (res.isFailure) {
                                         scope.launch {
                                             snackbarHostState.showIosToast(
@@ -758,8 +758,8 @@ private fun EverthingAppRoot(
                                     }
                                 }
                             },
-                            onUpdateCategory = { cat ->
-                                viewModel.updateCategory(cat) { res ->
+                            onUpdateCategory = { cat, subcategoryRenames ->
+                                viewModel.updateCategory(cat, subcategoryRenames) { res ->
                                     if (res.isFailure) {
                                         scope.launch {
                                             snackbarHostState.showIosToast(
@@ -781,7 +781,7 @@ private fun EverthingAppRoot(
                                     }
                                 }
                             },
-                            onMoveCategory = viewModel::moveCategory,
+                            onReorderCategories = viewModel::reorderCategories,
                             onMigrateAndDeleteCategory = { from, toId ->
                                 viewModel.migrateAndDeleteCategory(from, toId) { res ->
                                     scope.launch {
@@ -1103,6 +1103,7 @@ private fun EverthingAppRoot(
                                             }
                                         }
                                     },
+                                    onAddSubcategory = viewModel::addSubcategoryToCategory,
                                     onSaveAsset = { item, markReplacedStatus, replacedResaleCents ->
                                         Haptics.success(view)
                                         val commit = {
@@ -1161,6 +1162,7 @@ private fun EverthingAppRoot(
                                             }
                                         }
                                     },
+                                    onAddSubcategory = viewModel::addSubcategoryToCategory,
                                     onSaveAsset = { item ->
                                         viewModel.saveItem(item)
                                     },

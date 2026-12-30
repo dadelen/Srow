@@ -20,7 +20,7 @@ import com.dalean.everthing.data.model.WishlistItemEntity
         UsageLogEntity::class,
         WishlistItemEntity::class,
     ],
-    version = 5,
+    version = 6,
     exportSchema = false,
 )
 abstract class EverthingDatabase : RoomDatabase() {
@@ -93,13 +93,19 @@ abstract class EverthingDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE categories ADD COLUMN subcategories TEXT DEFAULT NULL")
+            }
+        }
+
         fun build(context: Context): EverthingDatabase {
             return Room.databaseBuilder(
                 context.applicationContext,
                 EverthingDatabase::class.java,
                 "everthing.db"
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                 .build()
         }
     }
