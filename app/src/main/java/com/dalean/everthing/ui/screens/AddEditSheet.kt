@@ -1421,6 +1421,7 @@ fun AddEditScreen(
             WarrantyAndIdleEngine.supportsDefaultWarranty(currentCategory.name, name, iconKey)
         WarrantyPickerSheet(
             currentMonths = warrantyMonths,
+            purchaseDate = dateEpochDay,
             supportsDefaultWarranty = supportsDefaultWarranty,
             onSelect = { selected ->
                 warrantyMonths = selected
@@ -1533,13 +1534,27 @@ private fun SpecTagsEditorSheet(
     val palette = LocalEverthingPalette.current
     var draftTags by remember(initialTags) { mutableStateOf(initialTags) }
     var input by remember { mutableStateOf("") }
+    var duplicateHint by remember { mutableStateOf<String?>(null) }
 
     fun commitInput(raw: String) {
         val parts = raw.split(',', '，', '、', '\n')
             .map { it.trim().take(20) }
             .filter { it.isNotEmpty() }
         if (parts.isNotEmpty()) {
-            draftTags = (draftTags + parts).distinct()
+            val existingLower = draftTags.map { it.lowercase() }.toMutableSet()
+            val added = mutableListOf<String>()
+            val dupes = mutableListOf<String>()
+            for (p in parts) {
+                if (existingLower.add(p.lowercase())) {
+                    added.add(p)
+                } else {
+                    dupes.add(p)
+                }
+            }
+            if (added.isNotEmpty()) {
+                draftTags = draftTags + added
+            }
+            duplicateHint = if (dupes.isNotEmpty()) "已存在「${dupes.first()}」" else null
         }
         input = ""
     }
@@ -1548,7 +1563,9 @@ private fun SpecTagsEditorSheet(
         val pending = input.split(',', '，', '、', '\n')
             .map { it.trim().take(20) }
             .filter { it.isNotEmpty() }
-        onSave((draftTags + pending).distinct())
+        val existingLower = draftTags.map { it.lowercase() }.toMutableSet()
+        val extra = pending.filter { existingLower.add(it.lowercase()) }
+        onSave(draftTags + extra)
     }
 
     IosModalSheet(
@@ -1611,10 +1628,11 @@ private fun SpecTagsEditorSheet(
                     BasicTextField(
                         value = input,
                         onValueChange = { next ->
+                            duplicateHint = null
                             if (next.any { it == ',' || it == '，' || it == '、' || it == '\n' }) {
                                 commitInput(next)
                             } else {
-                                input = next.take(20)
+                                input = next.take(40)
                             }
                         },
                         singleLine = true,
@@ -1646,6 +1664,13 @@ private fun SpecTagsEditorSheet(
                     )
                 }
             }
+
+            Text(
+                text = duplicateHint ?: "支持用 、或逗号一次拆分多个",
+                fontSize = 12.sp,
+                color = if (duplicateHint != null) palette.amber else palette.textTertiary,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
 
             if (draftTags.isNotEmpty()) {
                 WrapFlowRow(
@@ -1680,10 +1705,18 @@ internal fun PredecessorPickerSheet(
 ) {
     val palette = LocalEverthingPalette.current
     var query by remember { mutableStateOf("") }
-    val filtered = remember(candidates, query) {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) candidates
+    val recommended = remember(candidates, preferredSubcategory) {
+        if (preferredSubcategory.isNullOrBlank()) emptyList()
         else candidates.filter {
+            it.status == ItemStatus.ACTIVE && it.item.subcategory == preferredSubcategory
+        }
+    }
+    var showAll by remember(recommended.size) { mutableStateOf(recommended.isEmpty()) }
+    val visibleList = remember(candidates, recommended, showAll, query) {
+        val q = query.trim().lowercase()
+        val base = if (q.isNotEmpty() || showAll) candidates else recommended
+        if (q.isEmpty()) base
+        else base.filter {
             it.item.name.lowercase().contains(q) ||
                 it.category.name.lowercase().contains(q) ||
                 (it.item.subcategory?.lowercase()?.contains(q) == true)
@@ -1779,13 +1812,40 @@ internal fun PredecessorPickerSheet(
                     }
                 }
 
+                if (recommended.isNotEmpty() && query.isBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (showAll) "全部旧物 (${candidates.size})" else "同细分类在役 (${recommended.size})",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary,
+                        )
+                        Text(
+                            text = if (showAll) "仅看推荐" else "查看全部 (${candidates.size})",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.signal,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { showAll = !showAll }
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
+                }
+
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(340.dp),
+                        .height(320.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (filtered.isEmpty()) {
+                    if (visibleList.isEmpty()) {
                         item(key = "empty") {
                             Text(
                                 text = "没有匹配的旧物",
@@ -1795,8 +1855,8 @@ internal fun PredecessorPickerSheet(
                             )
                         }
                     } else {
-                        items(filtered.size, key = { filtered[it].item.id }) { idx ->
-                            val entry = filtered[idx]
+                        items(visibleList.size, key = { visibleList[it].item.id }) { idx ->
+                            val entry = visibleList[idx]
                             val isSelected = entry.item.id == selectedId
                             IosCard(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1861,11 +1921,17 @@ internal fun PredecessorPickerSheet(
 @Composable
 private fun WarrantyPickerSheet(
     currentMonths: Int?,
+    purchaseDate: Long,
     supportsDefaultWarranty: Boolean = true,
     onSelect: (Int?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val palette = LocalEverthingPalette.current
+    fun expiryText(months: Int): String? {
+        if (months <= 0) return null
+        val expiryEpoch = java.time.LocalDate.ofEpochDay(purchaseDate).plusMonths(months.toLong()).toEpochDay()
+        return "至 ${CostCalculator.formatEpochDay(expiryEpoch)}"
+    }
     val effectiveCurrent = currentMonths ?: if (supportsDefaultWarranty) {
         WarrantyAndIdleEngine.DEFAULT_ELECTRONICS_WARRANTY_MONTHS
     } else {
@@ -1932,12 +1998,25 @@ private fun WarrantyPickerSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = label,
-                            fontSize = 15.sp,
-                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = palette.textPrimary,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 15.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = palette.textPrimary,
+                            )
+                            expiryText(months)?.let { exp ->
+                                Text(
+                                    text = exp,
+                                    fontSize = 12.sp,
+                                    color = palette.textTertiary,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                            }
+                        }
                         if (isSelected) {
                             Icon(
                                 imageVector = IosIcons.Check,
@@ -1972,19 +2051,32 @@ private fun WarrantyPickerSheet(
                     }
                     val parsed = customText.toIntOrNull()?.takeIf { it in 1..120 }
                     if (parsed != null) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(palette.accent)
-                                .clickable { dismissAnd { onSelect(parsed) } }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = "确定",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = palette.onAccent,
-                            )
+                            expiryText(parsed)?.let { exp ->
+                                Text(
+                                    text = exp,
+                                    fontSize = 11.5.sp,
+                                    color = palette.textTertiary,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(palette.accent)
+                                    .clickable { dismissAnd { onSelect(parsed) } }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = "确定",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.onAccent,
+                                )
+                            }
                         }
                     }
                 }

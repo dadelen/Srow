@@ -29,11 +29,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -51,6 +53,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -89,6 +92,7 @@ import com.dalean.everthing.ui.components.IosModalSheet
 import com.dalean.everthing.ui.components.IosSectionHeader
 import com.dalean.everthing.ui.components.IosSlidingSegmentedControl
 import com.dalean.everthing.ui.components.IosValueRow
+import com.dalean.everthing.ui.components.RowAccessory
 import com.dalean.everthing.ui.components.ItemThumbnail
 import com.dalean.everthing.ui.components.LineageDetailSection
 import com.dalean.everthing.ui.components.LocalIosSheetDismiss
@@ -134,6 +138,8 @@ fun ItemDetailScreen(
     var showAddMaintenance by remember { mutableStateOf(false) }
     var showBackfillUsageSheet by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showMoreSheet by remember { mutableStateOf(false) }
+    var showCostBreakdownSheet by remember { mutableStateOf(false) }
     var showUnlinkConfirm by remember { mutableStateOf(false) }
     var pendingDeleteUsageLog by remember { mutableStateOf<UsageLogEntity?>(null) }
     var showAllUsageLogs by remember { mutableStateOf(false) }
@@ -178,11 +184,11 @@ fun ItemDetailScreen(
                         modifier = Modifier.size(18.dp),
                     )
                 }
-                CircleActionIcon(onClick = { showDeleteConfirm = true }) {
+                CircleActionIcon(onClick = { showMoreSheet = true }) {
                     Icon(
-                        imageVector = IosIcons.Trash,
-                        contentDescription = "删除",
-                        tint = palette.red.copy(alpha = 0.76f),
+                        imageVector = IosIcons.MoreHorizontal,
+                        contentDescription = "更多操作",
+                        tint = palette.textPrimary,
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -395,12 +401,41 @@ fun ItemDetailScreen(
                             .background(palette.hairline),
                     )
                     Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "成本构成",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.textSecondary,
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showCostBreakdownSheet = true }
+                            .padding(vertical = 2.dp),
+                    ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "成本构成",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Text(
+                                text = "明细",
+                                fontSize = 11.5.sp,
+                                color = palette.textTertiary,
+                            )
+                            Icon(
+                                imageVector = IosIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = palette.textTertiary,
+                                modifier = Modifier.size(11.dp),
+                            )
+                        }
+                    }
                     Spacer(Modifier.height(8.dp))
                     Box(
                         modifier = Modifier
@@ -447,7 +482,7 @@ fun ItemDetailScreen(
                             CostBarLegendItem(
                                 dotColor = palette.accent,
                                 text = "购入 ¥${CostCalculator.formatYuanCompact(detail.item.purchasePrice)}",
-                                textColor = palette.textSecondary,
+                                textColor = palette.textPrimary,
                             )
                         }
                         if (b.maintenanceTotalCents > 0L) {
@@ -457,6 +492,7 @@ fun ItemDetailScreen(
                                 textColor = palette.amber,
                             )
                         }
+                    }
                     }
                 }
             }
@@ -899,10 +935,118 @@ fun ItemDetailScreen(
         }
     }
 
+    if (showMoreSheet) {
+        IosModalSheet(
+            onDismissRequest = { showMoreSheet = false },
+            containerColor = palette.background,
+        ) {
+            val dismissAnd = LocalIosSheetDismiss.current ?: { it() }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                IosCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 18.dp,
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                dismissAnd {
+                                    showMoreSheet = false
+                                    showDeleteConfirm = true
+                                }
+                            }
+                            .padding(horizontal = 16.dp, vertical = 15.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = IosIcons.Trash,
+                            contentDescription = null,
+                            tint = palette.red,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = "删除物品",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.red,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCostBreakdownSheet) {
+        IosModalSheet(
+            onDismissRequest = { showCostBreakdownSheet = false },
+            containerColor = palette.background,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "成本明细",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary,
+                )
+                IosCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 18.dp,
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    IosValueRow(
+                        label = "购入支出",
+                        value = "¥${CostCalculator.formatYuan(detail.item.purchasePrice, includeDecimalsIfNeeded = true)}",
+                        accessory = RowAccessory.NONE,
+                    )
+                    detail.maintenanceRecords.sortedByDescending { it.occurDate }.forEach { rec ->
+                        IosGroupedDivider()
+                        IosValueRow(
+                            label = "${rec.costType} · ${CostCalculator.formatEpochDay(rec.occurDate)}",
+                            value = "+¥${CostCalculator.formatYuan(rec.amount, includeDecimalsIfNeeded = true)}",
+                            accessory = RowAccessory.NONE,
+                        )
+                    }
+                    if (resaleCents > 0L) {
+                        IosGroupedDivider()
+                        IosValueRow(
+                            label = "二手回血",
+                            value = "-¥${CostCalculator.formatYuan(resaleCents, includeDecimalsIfNeeded = true)}",
+                            valueColor = palette.green,
+                            accessory = RowAccessory.NONE,
+                        )
+                    }
+                    IosGroupedDivider()
+                    IosValueRow(
+                        label = "最终净成本",
+                        value = "¥${CostCalculator.formatYuan(b.netCostCents, includeDecimalsIfNeeded = true)}",
+                        accessory = RowAccessory.NONE,
+                    )
+                }
+            }
+        }
+    }
+
     if (showStatusSheet) {
         StatusTransitionSheet(
             currentStatus = detail.status,
             purchaseDate = detail.item.purchaseDate,
+            grossOutflowCents = detail.item.purchasePrice + detail.breakdown.maintenanceTotalCents,
             initialResaleCents = detail.item.resalePrice,
             initialEndDate = (detail.item.endDate ?: CostCalculator.todayEpochDay())
                 .coerceAtLeast(detail.item.purchaseDate),
@@ -1142,6 +1286,7 @@ private fun CircleActionIcon(
 private fun StatusTransitionSheet(
     currentStatus: ItemStatus,
     purchaseDate: Long,
+    grossOutflowCents: Long,
     initialResaleCents: Long,
     initialEndDate: Long,
     onDismiss: () -> Unit,
@@ -1201,6 +1346,17 @@ private fun StatusTransitionSheet(
                 },
                 height = 42.dp,
             )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = when (selectedStatus) {
+                    ItemStatus.ACTIVE -> "正常计入在役统计"
+                    ItemStatus.SOLD -> "停止计入日均，卖出金额冲抵总成本"
+                    ItemStatus.RETIRED -> "停止计入日均，保留历史总投入，无回血金额"
+                },
+                fontSize = 12.sp,
+                color = palette.textTertiary,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
 
             AnimatedVisibility(
                 visible = selectedStatus != ItemStatus.ACTIVE,
@@ -1233,6 +1389,31 @@ private fun StatusTransitionSheet(
                                     isError = resaleError,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 )
+                                val parsedPreview = CostCalculator.parseYuanToCents(resaleText)
+                                if (parsedPreview != null) {
+                                    val netCents = grossOutflowCents - parsedPreview
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp)
+                                            .padding(bottom = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        Text(
+                                            text = if (netCents < 0L) "预计净赚" else "预计净成本",
+                                            fontSize = 12.sp,
+                                            color = palette.textTertiary,
+                                        )
+                                        Text(
+                                            text = "¥${CostCalculator.formatYuan(kotlin.math.abs(netCents), includeDecimalsIfNeeded = true)}",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (netCents <= 0L) palette.green else palette.textPrimary,
+                                            style = TextStyle(fontFeatureSettings = "tnum"),
+                                        )
+                                    }
+                                }
                                 IosGroupedDivider()
                             }
                         }
@@ -1324,13 +1505,13 @@ private fun MaintenanceEditorSheet(
     }
     val initialNote = remember(existing?.id) { existing?.note ?: "" }
     var amountText by remember { mutableStateOf(initialAmount) }
-    var amountError by remember { mutableStateOf(false) }
+    var amountErrorMsg by remember { mutableStateOf<String?>(null) }
     val amountShakeX = remember { Animatable(0f) }
     var costType by remember { mutableStateOf(initialType) }
+    var isCustomType by remember(initialType) { mutableStateOf(initialType.isNotBlank() && initialType !in PRESET_COST_TYPES) }
     var occurDate by remember { mutableStateOf(initialDate) }
     var note by remember { mutableStateOf(initialNote) }
     var showDatePicker by remember { mutableStateOf(false) }
-    var showCostTypePicker by remember { mutableStateOf(false) }
     val hasEdits = amountText != initialAmount || costType != initialType || occurDate != initialDate || note != initialNote
 
     IosModalSheet(
@@ -1377,18 +1558,105 @@ private fun MaintenanceEditorSheet(
                     value = amountText,
                     onValueChange = {
                         amountText = CostCalculator.sanitizePriceInput(it)
-                        amountError = false
+                        amountErrorMsg = null
                     },
                     placeholder = "请输入金额（元）",
-                    isError = amountError,
+                    isError = amountErrorMsg != null,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 )
+                if (amountErrorMsg != null) {
+                    Text(
+                        text = amountErrorMsg ?: "",
+                        fontSize = 12.sp,
+                        color = palette.red,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+                    )
+                }
                 IosGroupedDivider()
-                IosValueRow(
-                    label = "类型",
-                    value = costType,
-                    onClick = { showCostTypePicker = true },
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "类型",
+                        fontSize = 15.sp,
+                        color = palette.textPrimary,
+                    )
+                    WrapFlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalSpacing = 8.dp,
+                        verticalSpacing = 8.dp,
+                    ) {
+                        PRESET_COST_TYPES.forEach { preset ->
+                            val selected = !isCustomType && costType == preset
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (selected) palette.accent else palette.secondaryContainer)
+                                    .clickable {
+                                        isCustomType = false
+                                        costType = preset
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            ) {
+                                Text(
+                                    text = preset,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) palette.onAccent else palette.textPrimary,
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (isCustomType) palette.accent else palette.secondaryContainer)
+                                .clickable {
+                                    isCustomType = true
+                                    if (costType in PRESET_COST_TYPES) costType = ""
+                                }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = "自定义",
+                                fontSize = 12.5.sp,
+                                fontWeight = if (isCustomType) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isCustomType) palette.onAccent else palette.textPrimary,
+                            )
+                        }
+                    }
+                    if (isCustomType) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(palette.secondaryContainer.copy(alpha = 0.65f))
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (costType.isEmpty()) {
+                                Text(
+                                    text = "输入自定义类型（如 贴膜、换电池）",
+                                    fontSize = 14.sp,
+                                    color = palette.textTertiary,
+                                )
+                            }
+                            BasicTextField(
+                                value = costType,
+                                onValueChange = { costType = it.replace("\n", "").take(12) },
+                                singleLine = true,
+                                textStyle = LocalTextStyle.current.copy(
+                                    fontSize = 14.sp,
+                                    color = palette.textPrimary,
+                                ),
+                                cursorBrush = SolidColor(palette.accent),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
                 IosGroupedDivider()
                 IosValueRow(
                     label = "日期",
@@ -1407,7 +1675,7 @@ private fun MaintenanceEditorSheet(
                 onClick = {
                     val cents = CostCalculator.parseYuanToCents(amountText)
                     if (cents == null || cents <= 0L) {
-                        amountError = true
+                        amountErrorMsg = if (amountText.isBlank()) "请输入支出金额" else "金额需大于 0"
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         val amp = with(density) { 5.dp.toPx() }
                         scope.launch {
@@ -1448,17 +1716,6 @@ private fun MaintenanceEditorSheet(
                 Text("保存", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-    }
-
-    if (showCostTypePicker) {
-        MaintenanceTypePickerSheet(
-            selectedType = costType,
-            onSelect = {
-                costType = it
-                showCostTypePicker = false
-            },
-            onDismiss = { showCostTypePicker = false },
-        )
     }
 
     if (showDatePicker) {

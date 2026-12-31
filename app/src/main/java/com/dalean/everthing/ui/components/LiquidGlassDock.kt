@@ -117,17 +117,35 @@ fun LiquidGlassBottomBar(
     val navBarBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val gestureBottom = WindowInsets.systemGestures.asPaddingValues().calculateBottomPadding()
     val dockBottomClearance = maxOf(navBarBottom + 14.dp, gestureBottom + 6.dp)
+    val isVintage = palette.isVintage
+    val vintageBottomFade = remember(palette.background, isVintage) {
+        if (isVintage) {
+            Brush.verticalGradient(
+                0f to palette.background.copy(alpha = 0f),
+                0.38f to palette.background.copy(alpha = 0.72f),
+                1f to palette.background.copy(alpha = 0.96f),
+            )
+        } else {
+            null
+        }
+    }
 
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .then(
+                if (vintageBottomFade != null) {
+                    Modifier.background(vintageBottomFade).padding(top = 14.dp)
+                } else {
+                    Modifier
+                }
+            )
             .padding(horizontal = EverthingDimens.ScreenHorizontalPadding)
             .padding(bottom = dockBottomClearance),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         // Left 4-Tab Floating Pill Dock (Vintage warm paper without liquid glass, or Default Liquid Glass)
-        val isVintage = palette.isVintage
         val baseDockModifier = Modifier
             .weight(1f)
             .height(EverthingDimens.DockHeight)
@@ -163,7 +181,7 @@ fun LiquidGlassBottomBar(
             else -> {
                 baseDockModifier
                     .clip(CircleShape)
-                    .background(palette.card.copy(alpha = 0.92f))
+                    .background(palette.card.copy(alpha = 0.95f))
                     .border(width = 0.75.dp, brush = glassBorder, shape = CircleShape)
             }
         }

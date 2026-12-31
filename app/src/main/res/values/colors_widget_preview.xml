@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_preview_bg">#FFFFFFFF</color>
+    <color name="widget_preview_divider">#14000000</color>
+    <color name="widget_preview_text_primary">#FF1C1C1E</color>
+    <color name="widget_preview_text_secondary">#FF5C5C62</color>
+    <color name="widget_preview_action_bg">#FF1C1C1E</color>
+    <color name="widget_preview_on_action">#FFFFFFFF</color>
+</resources>

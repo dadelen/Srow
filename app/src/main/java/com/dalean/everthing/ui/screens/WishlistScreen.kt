@@ -269,14 +269,23 @@ fun WishlistScreen(
                             fontWeight = FontWeight.Bold,
                         )
                         if (state.wishlistSummary.droppedSavedCents > 0L) {
-                            RollingNumberText(
-                                text = "解毒省 ¥${CostCalculator.formatYuanCompact(state.wishlistSummary.droppedSavedCents)}",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = palette.green,
-                                numericValue = state.wishlistSummary.droppedSavedCents.toDouble(),
-                                modifier = Modifier.padding(bottom = 5.dp),
-                            )
+                            Column(
+                                horizontalAlignment = Alignment.End,
+                                modifier = Modifier.padding(bottom = 3.dp),
+                            ) {
+                                RollingNumberText(
+                                    text = "放弃预计省 ¥${CostCalculator.formatYuanCompact(state.wishlistSummary.droppedSavedCents)}",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = palette.green,
+                                    numericValue = state.wishlistSummary.droppedSavedCents.toDouble(),
+                                )
+                                Text(
+                                    text = "按心愿预估价估算",
+                                    fontSize = 10.sp,
+                                    color = palette.textTertiary,
+                                )
+                            }
                         }
                     }
                     Spacer(Modifier.height(12.dp))
@@ -333,8 +342,8 @@ fun WishlistScreen(
                         BlankStampSlotCard(
                             title = when (targetFilter) {
                                 WishlistStatus.PENDING -> "此刻无所求"
-                                WishlistStatus.PURCHASED -> "尚无拔草"
-                                WishlistStatus.DROPPED -> "尚无解毒"
+                                WishlistStatus.PURCHASED -> "尚无已入库"
+                                WishlistStatus.DROPPED -> "尚无已放弃"
                             },
                             hint = if (isPendingDefaultEmpty) "轻点暂存一件" else null,
                             onClick = if (isPendingDefaultEmpty) onAddClick else null,
@@ -648,7 +657,7 @@ internal fun WishlistItemActionSheets(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        text = "解毒",
+                                        text = "放弃购买",
                                         fontSize = 15.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = palette.textPrimary,
@@ -1118,29 +1127,36 @@ private fun WishlistInsightCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom,
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = if (isHistoricalMode) "历史日均" else "预计日均",
+                            text = "预计日成本",
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = palette.textPrimary,
                         )
-                        if (safeIdx == 0 && realityCheck != null) {
-                            Text(
-                                text = "按${realityCheck.subcategory}均值 ${realityCheck.referenceDays} 天",
-                                fontSize = 11.5.sp,
-                                color = palette.textTertiary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = TextStyle(fontFeatureSettings = "tnum"),
-                            )
-                        }
+                        Text(
+                            text = "预估 ¥${CostCalculator.formatYuanCompact(estimatedPriceCents)} · 按${chosenDays}天",
+                            fontSize = 11.5.sp,
+                            color = palette.textSecondary,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                        Text(
+                            text = if (isHistoricalMode && realityCheck != null) {
+                                "参考历史「${realityCheck.subcategory}」均值"
+                            } else {
+                                "按手动假设周期估算"
+                            },
+                            fontSize = 11.sp,
+                            color = palette.textTertiary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     AnimatedMoneyText(
                         amount = CostCalculator.formatYuanDouble(projectedCents),
                         suffix = "/天",
                         numericValue = projectedCents,
-                        amountSize = 20.sp,
+                        amountSize = 22.sp,
                         symbolSize = 13.sp,
                         suffixSize = 11.5.sp,
                         fontWeight = FontWeight.Bold,
@@ -1174,8 +1190,8 @@ internal fun WishlistCard(
         } else {
             "剩 ${entry.remainingDays} 天" to palette.textSecondary
         }
-        WishlistStatus.PURCHASED -> "已拔草" to palette.green
-        WishlistStatus.DROPPED -> "已解毒" to palette.textTertiary
+        WishlistStatus.PURCHASED -> "已入库" to palette.green
+        WishlistStatus.DROPPED -> "已放弃" to palette.textTertiary
     }
 
     @Composable

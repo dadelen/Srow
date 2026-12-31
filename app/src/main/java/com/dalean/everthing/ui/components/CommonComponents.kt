@@ -237,8 +237,11 @@ fun IosModalSheet(
 
     val openProgress = remember { Animatable(0f) }
     val dragOffsetPx = remember { Animatable(0f) }
+    val backProgress = remember { Animatable(0f) }
     var sheetHeightPx by remember { mutableFloatStateOf(0f) }
     var dismissing by remember { mutableStateOf(false) }
+    var isDraggingSheet by remember { mutableStateOf(false) }
+    var isPredictiveBacking by remember { mutableStateOf(false) }
     var hideImeAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val maxOverdragPx = remember(density) { with(density) { 22.dp.toPx() } }
@@ -266,10 +269,18 @@ fun IosModalSheet(
     fun dismissInternal(velocityY: Float = 0f, afterHide: () -> Unit) {
         if (!dismissing) {
             dismissing = true
+            isDraggingSheet = false
+            isPredictiveBacking = false
             hideImeAction?.invoke()
             scope.launch {
                 val targetHeight = if (sheetHeightPx > 0f) sheetHeightPx else 1200f
-                if (dragOffsetPx.value > 20f || velocityY > 0f) {
+                val currentTotalOffset = dragOffsetPx.value + backProgress.value * predictiveMaxOffsetPx
+                if (currentTotalOffset > 4f || velocityY > 0f) {
+                    // Fold any backProgress offset into dragOffsetPx so exit animates smoothly from exact position
+                    if (backProgress.value > 0f) {
+                        dragOffsetPx.snapTo(currentTotalOffset)
+                        backProgress.snapTo(0f)
+                    }
                     dragOffsetPx.animateTo(
                         targetValue = targetHeight,
                         initialVelocity = velocityY.coerceAtLeast(0f),
@@ -298,7 +309,8 @@ fun IosModalSheet(
     }
 
     fun settleDrag(velocityY: Float) {
-        if (dismissing) return
+        isDraggingSheet = false
+        if (dismissing || isPredictiveBacking) return
         val h = if (sheetHeightPx > 0f) sheetHeightPx else 600f
         val threshold = min(h * 0.28f, dismissThresholdMaxPx)
         val shouldDismiss = dragOffsetPx.value > threshold ||
@@ -319,9 +331,10 @@ fun IosModalSheet(
     val nestedScrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (dismissing) return Offset.Zero
+                if (dismissing || isPredictiveBacking) return Offset.Zero
                 val currentOffset = dragOffsetPx.value
                 if (currentOffset > 0f && available.y < 0f) {
+                    isDraggingSheet = true
                     val consumedY = maxOf(available.y, -currentOffset)
                     scope.launch {
                         dragOffsetPx.snapTo((currentOffset + consumedY).coerceAtLeast(0f))
@@ -336,8 +349,9 @@ fun IosModalSheet(
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
-                if (dismissing) return Offset.Zero
+                if (dismissing || isPredictiveBacking) return Offset.Zero
                 if (available.y > 0f) {
+                    isDraggingSheet = true
                     val next = dragOffsetPx.value + available.y
                     scope.launch { dragOffsetPx.snapTo(next) }
                     return Offset(0f, available.y)
@@ -346,25 +360,27 @@ fun IosModalSheet(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
-                if (!dismissing && dragOffsetPx.value > 0f) {
+                if (!dismissing && !isPredictiveBacking && dragOffsetPx.value > 0f) {
                     settleDrag(available.y)
                     return available
                 }
+                isDraggingSheet = false
                 return Velocity.Zero
             }
 
             override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (!dismissing && dragOffsetPx.value > 0f) {
+                if (!dismissing && !isPredictiveBacking && dragOffsetPx.value > 0f) {
                     settleDrag(available.y)
                     return available
                 }
+                isDraggingSheet = false
                 return Velocity.Zero
             }
         }
     }
 
     val draggableState = rememberDraggableState { delta ->
-        if (dismissing) return@rememberDraggableState
+        if (dismissing || isPredictiveBacking) return@rememberDraggableState
         val current = dragOffsetPx.value
         val next = when {
             current + delta < 0f -> (current + delta * 0.18f).coerceAtLeast(-maxOverdragPx)
@@ -447,14 +463,16 @@ fun IosModalSheet(
             }
         }
 
-        PredictiveBackHandler(enabled = !dismissing) { progress ->
+        PredictiveBackHandler(enabled = !dismissing && !isDraggingSheet) { progress ->
+            isPredictiveBacking = true
             try {
                 progress.collect { backEvent ->
-                    dragOffsetPx.snapTo(backEvent.progress * predictiveMaxOffsetPx)
+                    backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
                 }
                 dismissWithAnimation(currentOnDismiss)
             } catch (_: CancellationException) {
-                dragOffsetPx.animateTo(0f, animationSpec = EverthingMotion.sheetSpring())
+                isPredictiveBacking = false
+                backProgress.animateTo(0f, animationSpec = EverthingMotion.sheetSpring(isVintage = isVintageNow))
             }
         }
 
@@ -465,7 +483,8 @@ fun IosModalSheet(
                     .fillMaxSize()
                     .drawBehind {
                         val h = if (sheetHeightPx > 0f) sheetHeightPx else size.height
-                        val dragFrac = if (h > 0f) (dragOffsetPx.value / h).coerceIn(0f, 1f) else 0f
+                        val totalOffset = dragOffsetPx.value + backProgress.value * predictiveMaxOffsetPx
+                        val dragFrac = if (h > 0f) (totalOffset / h).coerceIn(0f, 1f) else 0f
                         val effectiveOpen = (openProgress.value * (1f - dragFrac)).coerceIn(0f, 1f)
                         if (effectiveOpen > 0.001f) {
                             drawRect(Color.Black.copy(alpha = 0.38f * effectiveOpen))
@@ -492,13 +511,16 @@ fun IosModalSheet(
                     .graphicsLayer {
                         val h = size.height
                         alpha = if (h <= 0f) 0f else 1f
-                        translationY = ((1f - openProgress.value) * h + dragOffsetPx.value)
+                        val totalOffset = dragOffsetPx.value + backProgress.value * predictiveMaxOffsetPx
+                        translationY = ((1f - openProgress.value) * h + totalOffset)
                             .coerceAtLeast(-maxOverdragPx)
                     }
                     .nestedScroll(nestedScrollConnection)
                     .draggable(
                         state = draggableState,
                         orientation = Orientation.Vertical,
+                        enabled = !dismissing && !isPredictiveBacking,
+                        onDragStarted = { isDraggingSheet = true },
                         onDragStopped = { velocity -> settleDrag(velocity) },
                     )
                     .clip(shape)
@@ -2205,6 +2227,31 @@ fun EpochDayPickerDialog(
     var selectedMonth by remember(safeInitialDate) { mutableIntStateOf(safeInitialDate.monthValue) }
     var selectedDay by remember(safeInitialDate) { mutableIntStateOf(safeInitialDate.dayOfMonth) }
     var isJumpingToToday by remember { mutableStateOf(false) }
+    var manualInputMode by remember { mutableStateOf(false) }
+    var manualDateText by remember(safeInitialDate) {
+        mutableStateOf(
+            String.format("%04d-%02d-%02d", safeInitialDate.year, safeInitialDate.monthValue, safeInitialDate.dayOfMonth)
+        )
+    }
+    var manualError by remember { mutableStateOf<String?>(null) }
+    val yesterday = remember(today) { today.minusDays(1) }
+    val yesterdayAllowed = minDate == null || !yesterday.isBefore(minDate)
+
+    fun parseManualDate(raw: String): LocalDate? {
+        val cleaned = raw.trim().replace('.', '-').replace('/', '-')
+        val normalized = if (cleaned.length == 8 && cleaned.all { it.isDigit() }) {
+            "${cleaned.substring(0, 4)}-${cleaned.substring(4, 6)}-${cleaned.substring(6, 8)}"
+        } else {
+            cleaned
+        }
+        val parts = normalized.split('-')
+        if (parts.size != 3) return null
+        val y = parts[0].toIntOrNull() ?: return null
+        val m = parts[1].toIntOrNull() ?: return null
+        val d = parts[2].toIntOrNull() ?: return null
+        if (y !in 1970..(today.year + 5)) return null
+        return runCatching { LocalDate.of(y, m, d) }.getOrNull()
+    }
 
     val minYear = remember(today, minDate, safeInitialDate) {
         minOf(minDate?.year ?: (today.year - 25), safeInitialDate.year)
@@ -2273,6 +2320,40 @@ fun EpochDayPickerDialog(
         }
     }
 
+    val jumpToDate: (LocalDate) -> Unit = { target ->
+        if (!isJumpingToToday) {
+            Haptics.wheelTick(view)
+            manualInputMode = false
+            manualError = null
+            manualDateText = String.format("%04d-%02d-%02d", target.year, target.monthValue, target.dayOfMonth)
+            isJumpingToToday = true
+            selectedYear = target.year
+            selectedMonth = target.monthValue
+            selectedDay = target.dayOfMonth
+            scope.launch {
+                try {
+                    withFrameNanos { }
+                    val yIdx = years.indexOf(target.year).coerceAtLeast(0)
+                    val targetStartM = if (minDate != null && target.year == minDate.year) minDate.monthValue else 1
+                    val mIdx = (target.monthValue - targetStartM).coerceAtLeast(0)
+                    val targetStartD = if (minDate != null && target.year == minDate.year && target.monthValue == minDate.monthValue) {
+                        minDate.dayOfMonth
+                    } else {
+                        1
+                    }
+                    val dIdx = (target.dayOfMonth - targetStartD).coerceAtLeast(0)
+                    coroutineScope {
+                        launch { yearListState.animateScrollToItem(yIdx) }
+                        launch { monthListState.animateScrollToItem(mIdx) }
+                        launch { dayListState.animateScrollToItem(dIdx) }
+                    }
+                } finally {
+                    isJumpingToToday = false
+                }
+            }
+        }
+    }
+
     IosModalSheet(
         onDismissRequest = onDismiss,
         containerColor = sheetBg,
@@ -2282,11 +2363,12 @@ fun EpochDayPickerDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .imePadding()
                 .padding(horizontal = 20.dp)
                 .padding(top = 4.dp, bottom = 30.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // Classic iOS 3-part header: 取消 | 选择日期 / 今天 | 确定
+            // Classic iOS 3-part header: 取消 | 选择日期 | 确定
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2303,56 +2385,13 @@ fun EpochDayPickerDialog(
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                 )
 
-                if (todayAllowed && !isToday && !isJumpingToToday) {
-                    Text(
-                        text = "回到今天",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = palette.accent,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                if (isJumpingToToday) return@clickable
-                                Haptics.wheelTick(view)
-                                isJumpingToToday = true
-                                selectedYear = today.year
-                                selectedMonth = today.monthValue
-                                selectedDay = today.dayOfMonth
-                                scope.launch {
-                                    try {
-                                        // Wait one frame so validMonths/validDays recompose into LazyColumn before scrolling
-                                        withFrameNanos { }
-                                        val yIdx = years.indexOf(today.year).coerceAtLeast(0)
-                                        val targetStartM = if (minDate != null && today.year == minDate.year) minDate.monthValue else 1
-                                        val mIdx = (today.monthValue - targetStartM).coerceAtLeast(0)
-                                        val targetStartD = if (minDate != null && today.year == minDate.year && today.monthValue == minDate.monthValue) {
-                                            minDate.dayOfMonth
-                                        } else {
-                                            1
-                                        }
-                                        val dIdx = (today.dayOfMonth - targetStartD).coerceAtLeast(0)
-                                        coroutineScope {
-                                            launch { yearListState.animateScrollToItem(yIdx) }
-                                            launch { monthListState.animateScrollToItem(mIdx) }
-                                            launch { dayListState.animateScrollToItem(dIdx) }
-                                        }
-                                    } finally {
-                                        isJumpingToToday = false
-                                    }
-                                }
-                            }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                    )
-                } else {
-                    Text(
-                        text = "选择日期",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.textPrimary,
-                        modifier = Modifier.align(Alignment.Center),
-                    )
-                }
+                Text(
+                    text = "选择日期",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary,
+                    modifier = Modifier.align(Alignment.Center),
+                )
 
                 Text(
                     text = "确定",
@@ -2363,15 +2402,164 @@ fun EpochDayPickerDialog(
                         .align(Alignment.CenterEnd)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
-                            val epoch = currentDate.toEpochDay().let { raw ->
-                                if (minEpochDay != null) raw.coerceAtLeast(minEpochDay) else raw
+                            if (manualInputMode) {
+                                val parsed = parseManualDate(manualDateText)
+                                if (parsed == null) {
+                                    manualError = "格式如 2023-06-18 或 20230618"
+                                    return@clickable
+                                }
+                                if (minDate != null && parsed.isBefore(minDate)) {
+                                    manualError = "不能早于 ${String.format("%04d-%02d-%02d", minDate.year, minDate.monthValue, minDate.dayOfMonth)}"
+                                    return@clickable
+                                }
+                                dismissAnd { onConfirm(parsed.toEpochDay()) }
+                            } else {
+                                val epoch = currentDate.toEpochDay().let { raw ->
+                                    if (minEpochDay != null) raw.coerceAtLeast(minEpochDay) else raw
+                                }
+                                dismissAnd { onConfirm(epoch) }
                             }
-                            dismissAnd { onConfirm(epoch) }
                         }
                         .padding(horizontal = 4.dp, vertical = 6.dp),
                 )
             }
 
+            // Quick shortcuts (今天 / 昨天) + manual input toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (todayAllowed) {
+                        val activeToday = !manualInputMode && isToday
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (activeToday) palette.accent else palette.secondaryContainer)
+                                .clickable { jumpToDate(today) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = "今天",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (activeToday) palette.onAccent else palette.textPrimary,
+                            )
+                        }
+                    }
+                    if (yesterdayAllowed) {
+                        val activeYesterday = !manualInputMode && currentDate == yesterday
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(if (activeYesterday) palette.accent else palette.secondaryContainer)
+                                .clickable { jumpToDate(yesterday) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        ) {
+                            Text(
+                                text = "昨天",
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (activeYesterday) palette.onAccent else palette.textPrimary,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    text = if (manualInputMode) "滚轮选择" else "手动输入",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = palette.signal,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            manualError = null
+                            if (!manualInputMode) {
+                                manualDateText = String.format(
+                                    "%04d-%02d-%02d",
+                                    currentDate.year,
+                                    currentDate.monthValue,
+                                    currentDate.dayOfMonth,
+                                )
+                            } else {
+                                parseManualDate(manualDateText)?.let { d ->
+                                    if (minDate == null || !d.isBefore(minDate)) {
+                                        selectedYear = d.year
+                                        selectedMonth = d.monthValue
+                                        selectedDay = d.dayOfMonth
+                                    }
+                                }
+                            }
+                            manualInputMode = !manualInputMode
+                        }
+                        .padding(horizontal = 8.dp, vertical = 5.dp),
+                )
+            }
+
+            if (manualInputMode) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.secondaryContainer)
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (manualDateText.isEmpty()) {
+                            Text(
+                                text = "例如 2022-05-01 或 20220501",
+                                fontSize = 15.sp,
+                                color = palette.textTertiary,
+                            )
+                        }
+                        BasicTextField(
+                            value = manualDateText,
+                            onValueChange = { next ->
+                                manualDateText = next.filter { it.isDigit() || it == '-' || it == '.' || it == '/' }.take(10)
+                                manualError = null
+                            },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                                imeAction = ImeAction.Done,
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    val parsed = parseManualDate(manualDateText)
+                                    if (parsed == null) {
+                                        manualError = "格式如 2023-06-18 或 20230618"
+                                    } else if (minDate != null && parsed.isBefore(minDate)) {
+                                        manualError = "不能早于 ${String.format("%04d-%02d-%02d", minDate.year, minDate.monthValue, minDate.dayOfMonth)}"
+                                    } else {
+                                        dismissAnd { onConfirm(parsed.toEpochDay()) }
+                                    }
+                                }
+                            ),
+                            textStyle = LocalTextStyle.current.copy(
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.textPrimary,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            cursorBrush = SolidColor(palette.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Text(
+                        text = manualError ?: "支持 2022-05-01、2022.05.01 或 20220501",
+                        fontSize = 12.sp,
+                        color = if (manualError != null) palette.red else palette.textTertiary,
+                        modifier = Modifier.padding(horizontal = 4.dp),
+                    )
+                }
+            } else {
             // 3-column iOS wheel stage with center selection band + top/bottom soft fade
             Box(
                 modifier = Modifier
@@ -2489,6 +2677,7 @@ fun EpochDayPickerDialog(
                             )
                         ),
                 )
+            }
             }
         }
     }
@@ -2993,9 +3182,29 @@ fun CategorySubcategoryPickerSheet(
     var customSubText by remember { mutableStateOf("") }
     var addingCategory by remember { mutableStateOf(false) }
     var newCategoryName by remember { mutableStateOf("") }
+    var searchQuery by remember { mutableStateOf("") }
     val categoryRowState = rememberLazyListState()
     val subScrollState = rememberScrollState()
     val scope = rememberCoroutineScope()
+
+    val searchMatches = remember(categories, searchQuery) {
+        val q = searchQuery.trim().lowercase()
+        if (q.isEmpty()) emptyList()
+        else buildList {
+            for (cat in categories) {
+                val catMatched = cat.name.lowercase().contains(q)
+                val subs = com.dalean.everthing.domain.classification.CategoryTaxonomy.presetsFor(cat)
+                if (catMatched) {
+                    add(Triple(cat.id, cat.name, null as String?))
+                }
+                for (sub in subs) {
+                    if (catMatched || sub.lowercase().contains(q)) {
+                        add(Triple(cat.id, cat.name, sub))
+                    }
+                }
+            }
+        }
+    }
 
     val activeCategory = categories.firstOrNull { it.id == activeCategoryId }
     val presets = remember(activeCategory?.id, activeCategory?.name, activeCategory?.subcategories) {
@@ -3187,6 +3396,127 @@ fun CategorySubcategoryPickerSheet(
                         }
                     }
 
+                    // Search bar: matches both primary categories & subcategories
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.card)
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = IosIcons.Search,
+                            contentDescription = null,
+                            tint = palette.textTertiary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Box(
+                            modifier = Modifier.weight(1f),
+                            contentAlignment = Alignment.CenterStart,
+                        ) {
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    text = "搜索大类或细分类",
+                                    fontSize = 14.sp,
+                                    color = palette.textTertiary,
+                                )
+                            }
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = { searchQuery = it },
+                                singleLine = true,
+                                textStyle = LocalTextStyle.current.copy(
+                                    fontSize = 14.sp,
+                                    color = palette.textPrimary,
+                                ),
+                                cursorBrush = SolidColor(palette.accent),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                        if (searchQuery.isNotEmpty()) {
+                            Icon(
+                                imageVector = IosIcons.Close,
+                                contentDescription = "清除搜索",
+                                tint = palette.textTertiary,
+                                modifier = Modifier
+                                    .size(16.dp)
+                                    .clickable { searchQuery = "" },
+                            )
+                        }
+                    }
+
+                    if (searchQuery.isNotBlank()) {
+                        IosCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 320.dp),
+                            cornerRadius = EverthingDimens.ItemCardRadius,
+                            contentPadding = PaddingValues(0.dp),
+                        ) {
+                            if (searchMatches.isEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 28.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "未找到匹配分类",
+                                        fontSize = 13.5.sp,
+                                        color = palette.textTertiary,
+                                    )
+                                }
+                            } else {
+                                Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                                    searchMatches.forEachIndexed { idx, (catId, catName, sub) ->
+                                        if (idx > 0) IosGroupedDivider()
+                                        val isMatchSelected = catId == selectedCategoryId && sub == selectedSubcategory
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    dismissAnd { onSelect(catId, sub) }
+                                                }
+                                                .padding(horizontal = 16.dp, vertical = 13.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.weight(1f),
+                                            ) {
+                                                Text(
+                                                    text = sub ?: catName,
+                                                    fontSize = 15.sp,
+                                                    fontWeight = if (isMatchSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                                    color = palette.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                Text(
+                                                    text = if (sub != null) catName else "大类",
+                                                    fontSize = 12.sp,
+                                                    color = palette.textTertiary,
+                                                )
+                                            }
+                                            if (isMatchSelected) {
+                                                Icon(
+                                                    imageVector = IosIcons.Check,
+                                                    contentDescription = null,
+                                                    tint = palette.accent,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
                     // Level 1: Primary category strip (ordered by user's drag-reordered sortOrder)
                     val catPillShape = if (palette.isVintage) RoundedCornerShape(10.dp) else CircleShape
                     LazyRow(
@@ -3372,6 +3702,7 @@ fun CategorySubcategoryPickerSheet(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

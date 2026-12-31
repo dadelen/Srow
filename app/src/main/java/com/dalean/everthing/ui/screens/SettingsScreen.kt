@@ -13,10 +13,12 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -170,7 +172,7 @@ private sealed interface UpdateCheckInlineState {
     data object Idle : UpdateCheckInlineState
     data object Checking : UpdateCheckInlineState
     data object UpToDate : UpdateCheckInlineState
-    data object Failed : UpdateCheckInlineState
+    data class Failed(val reason: String) : UpdateCheckInlineState
 }
 
 @Composable
@@ -212,6 +214,7 @@ fun SettingsScreen(
         }.getOrNull().orEmpty().ifBlank { "1.0.0" }
     }
     var updateCheckState by remember { mutableStateOf<UpdateCheckInlineState>(UpdateCheckInlineState.Idle) }
+    var lastUpdateCheckFailureReason by remember { mutableStateOf("") }
     var availableRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
     var downloadingApk by remember { mutableStateOf(false) }
     val downloadProgressState = remember { mutableFloatStateOf(0f) }
@@ -220,16 +223,9 @@ fun SettingsScreen(
     var pendingInstallAfterPermission by remember { mutableStateOf(false) }
 
     LaunchedEffect(updateCheckState) {
-        when (updateCheckState) {
-            UpdateCheckInlineState.UpToDate -> {
-                delay(3200L)
-                updateCheckState = UpdateCheckInlineState.Idle
-            }
-            UpdateCheckInlineState.Failed -> {
-                delay(4500L)
-                updateCheckState = UpdateCheckInlineState.Idle
-            }
-            else -> Unit
+        if (updateCheckState == UpdateCheckInlineState.UpToDate) {
+            delay(3200L)
+            updateCheckState = UpdateCheckInlineState.Idle
         }
     }
 
@@ -418,34 +414,41 @@ fun SettingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 52.dp)
+                            .heightIn(min = 56.dp)
                             .padding(horizontal = 16.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Text(
-                                text = "新购阶梯过滤",
-                                fontSize = 15.sp,
-                                color = palette.textPrimary,
-                            )
-                            Box(
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                                 modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
+                                    .clip(RoundedCornerShape(6.dp))
                                     .clickable { showDailyCostTierRuleSheet = true },
-                                contentAlignment = Alignment.Center,
                             ) {
+                                Text(
+                                    text = "新购物品延后计入日成本",
+                                    fontSize = 15.sp,
+                                    color = palette.textPrimary,
+                                )
                                 Icon(
                                     imageVector = IosIcons.Info,
-                                    contentDescription = "查看新购阶梯过滤规则",
-                                    tint = palette.textSecondary,
-                                    modifier = Modifier.size(16.dp),
+                                    contentDescription = "查看延后计入规则",
+                                    tint = palette.textTertiary,
+                                    modifier = Modifier.size(14.dp),
                                 )
                             }
+                            Text(
+                                text = "未满对应天数的新购物品暂不计入顶部总日均",
+                                fontSize = 12.sp,
+                                color = palette.textTertiary,
+                            )
                         }
                         IosSwitch(
                             checked = state.settings.dailyCostTierFilterEnabled,
@@ -467,7 +470,7 @@ fun SettingsScreen(
                 ) {
                     IosValueRow(
                         label = "导出备份",
-                        value = "JSON 备份文件",
+                        value = "ZIP 备份文件",
                         accessory = RowAccessory.CHEVRON,
                         onClick = onExportBackupClick,
                     )
@@ -479,6 +482,12 @@ fun SettingsScreen(
                         onClick = onImportBackupClick,
                     )
                 }
+                Text(
+                    text = "备份为 ZIP 压缩包，包含物品、心愿与图片",
+                    fontSize = 12.sp,
+                    color = palette.textTertiary,
+                    modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+                )
             }
         }
 
@@ -498,7 +507,7 @@ fun SettingsScreen(
                     )
                     IosGroupedDivider()
                     val isChecking = updateCheckState == UpdateCheckInlineState.Checking
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 52.dp)
@@ -517,100 +526,125 @@ fun SettingsScreen(
                                             updateCheckState = UpdateCheckInlineState.UpToDate
                                         }
                                         is CheckUpdateResult.Error -> {
-                                            updateCheckState = UpdateCheckInlineState.Failed
+                                            lastUpdateCheckFailureReason = result.message
+                                            updateCheckState = UpdateCheckInlineState.Failed(result.message)
                                         }
                                     }
                                 }
                             }
                             .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalArrangement = Arrangement.Center,
                     ) {
-                        Text(
-                            text = "检查更新",
-                            fontSize = 15.sp,
-                            color = palette.textPrimary,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
-                        AnimatedContent(
-                            targetState = updateCheckState,
-                            transitionSpec = {
-                                (fadeIn(EverthingMotion.effectsTween(200)) +
-                                    scaleIn(EverthingMotion.effectsTween(200), initialScale = 0.94f)) togetherWith
-                                    (fadeOut(EverthingMotion.effectsTween(140)) +
-                                        scaleOut(EverthingMotion.effectsTween(140), targetScale = 0.96f))
-                            },
-                            label = "updateCheckInlineStatus",
-                        ) { status ->
-                            when (status) {
-                                UpdateCheckInlineState.Idle -> {
-                                    Icon(
-                                        imageVector = IosIcons.ChevronRight,
-                                        contentDescription = null,
-                                        tint = palette.textTertiary.copy(alpha = 0.72f),
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                }
-                                UpdateCheckInlineState.Checking -> {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                    ) {
-                                        CircularProgressIndicator(
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "检查更新",
+                                fontSize = 15.sp,
+                                color = palette.textPrimary,
+                                maxLines = 1,
+                                softWrap = false,
+                            )
+                            AnimatedContent(
+                                targetState = updateCheckState,
+                                transitionSpec = {
+                                    (fadeIn(EverthingMotion.effectsTween(200)) +
+                                        scaleIn(EverthingMotion.effectsTween(200), initialScale = 0.94f)) togetherWith
+                                        (fadeOut(EverthingMotion.effectsTween(140)) +
+                                            scaleOut(EverthingMotion.effectsTween(140), targetScale = 0.96f))
+                                },
+                                label = "updateCheckInlineStatus",
+                            ) { status ->
+                                when (status) {
+                                    UpdateCheckInlineState.Idle -> {
+                                        Icon(
+                                            imageVector = IosIcons.ChevronRight,
+                                            contentDescription = null,
+                                            tint = palette.textTertiary.copy(alpha = 0.72f),
                                             modifier = Modifier.size(14.dp),
-                                            strokeWidth = 1.6.dp,
-                                            color = palette.textTertiary,
-                                        )
-                                        Text(
-                                            text = "检查中",
-                                            fontSize = 14.sp,
-                                            color = palette.textSecondary,
-                                            maxLines = 1,
                                         )
                                     }
-                                }
-                                UpdateCheckInlineState.UpToDate -> {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = IosIcons.CheckCircle,
-                                            contentDescription = null,
-                                            tint = palette.green,
-                                            modifier = Modifier.size(16.dp),
-                                        )
-                                        Text(
-                                            text = "已是最新",
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = palette.green,
-                                            maxLines = 1,
-                                        )
+                                    UpdateCheckInlineState.Checking -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        ) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(14.dp),
+                                                strokeWidth = 1.6.dp,
+                                                color = palette.textTertiary,
+                                            )
+                                            Text(
+                                                text = "检查中",
+                                                fontSize = 14.sp,
+                                                color = palette.textSecondary,
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
-                                }
-                                UpdateCheckInlineState.Failed -> {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = IosIcons.WarningCircle,
-                                            contentDescription = null,
-                                            tint = palette.red,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                        Text(
-                                            text = "检查失败，重试",
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = palette.red,
-                                            maxLines = 1,
-                                        )
+                                    UpdateCheckInlineState.UpToDate -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = IosIcons.CheckCircle,
+                                                contentDescription = null,
+                                                tint = palette.green,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Text(
+                                                text = "已是最新",
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = palette.green,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                    is UpdateCheckInlineState.Failed -> {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = IosIcons.WarningCircle,
+                                                contentDescription = null,
+                                                tint = palette.red,
+                                                modifier = Modifier.size(15.dp),
+                                            )
+                                            Text(
+                                                text = "重试",
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = palette.red,
+                                                maxLines = 1,
+                                            )
+                                        }
                                     }
                                 }
                             }
+                        }
+                        AnimatedVisibility(
+                            visible = updateCheckState is UpdateCheckInlineState.Failed,
+                            enter = expandVertically(EverthingMotion.effectsTween(200)) +
+                                fadeIn(EverthingMotion.effectsTween(200)),
+                            exit = shrinkVertically(EverthingMotion.effectsTween(150)) +
+                                fadeOut(EverthingMotion.effectsTween(120)),
+                        ) {
+                            val reason = (updateCheckState as? UpdateCheckInlineState.Failed)?.reason
+                                ?: lastUpdateCheckFailureReason
+                            Text(
+                                text = "检查失败：$reason",
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp,
+                                color = palette.red,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp),
+                            )
                         }
                     }
                 }
@@ -729,7 +763,7 @@ fun SettingsScreen(
                         downloadProgressState.floatValue = 0f
                     } catch (e: Exception) {
                         downloadingApk = false
-                        onShowMessage("下载失败：${e.localizedMessage ?: "网络异常"}", ToastTone.ERROR)
+                        onShowMessage("下载失败：${GitHubUpdater.formatExceptionError(e)}", ToastTone.ERROR)
                     }
                 }
             },
@@ -1386,6 +1420,7 @@ private fun CategoryManageSheet(
             when (currentStep) {
                 CategoryManageStep.List -> {
                     var localCategories by remember { mutableStateOf(categories) }
+                    var isManaging by remember { mutableStateOf(false) }
                     var draggingId by remember { mutableStateOf<Long?>(null) }
                     var dragOffsetY by remember { mutableFloatStateOf(0f) }
                     val rowHeights = remember { mutableStateMapOf<Long, Int>() }
@@ -1419,32 +1454,59 @@ private fun CategoryManageSheet(
                                     color = palette.textPrimary,
                                 )
                                 Text(
-                                    text = "长按拖动排序，轻点编辑名称与细分类",
+                                    text = if (isManaging) "长按拖动排序，点击右侧删除" else "轻点编辑名称与细分类",
                                     fontSize = 12.sp,
                                     color = palette.textTertiary,
                                 )
                             }
                             Row(
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .background(palette.secondaryContainer)
-                                    .clickable { step = CategoryManageStep.Edit(null) }
-                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
-                                Icon(
-                                    imageVector = IosIcons.Add,
-                                    contentDescription = null,
-                                    tint = palette.textPrimary,
-                                    modifier = Modifier.size(14.dp),
-                                )
-                                Text(
-                                    text = "新增",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = palette.textPrimary,
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(if (isManaging) palette.accent else palette.secondaryContainer)
+                                        .clickable {
+                                            isManaging = !isManaging
+                                            if (!isManaging) {
+                                                draggingId = null
+                                                dragOffsetY = 0f
+                                            }
+                                        }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                ) {
+                                    Text(
+                                        text = if (isManaging) "完成" else "管理",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = if (isManaging) palette.onAccent else palette.textPrimary,
+                                    )
+                                }
+                                if (!isManaging) {
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .background(palette.secondaryContainer)
+                                            .clickable { step = CategoryManageStep.Edit(null) }
+                                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = IosIcons.Add,
+                                            contentDescription = null,
+                                            tint = palette.textPrimary,
+                                            modifier = Modifier.size(14.dp),
+                                        )
+                                        Text(
+                                            text = "新增",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = palette.textPrimary,
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -1499,61 +1561,67 @@ private fun CategoryManageSheet(
                                             .background(
                                                 if (isDragging) palette.card else Color.Transparent,
                                             )
-                                            .pointerInput(cat.id) {
-                                                detectDragGesturesAfterLongPress(
-                                                    onDragStart = {
-                                                        draggingId = cat.id
-                                                        dragOffsetY = 0f
-                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                                    },
-                                                    onDrag = { change, dragAmount ->
-                                                        change.consume()
-                                                        dragOffsetY += dragAmount.y
-                                                        val curIdx = localCategories.indexOfFirst { it.id == cat.id }
-                                                        if (curIdx != -1) {
-                                                            val curH = (rowHeights[cat.id] ?: 132).coerceAtLeast(1)
-                                                            if (dragOffsetY > curH * 0.55f && curIdx < localCategories.lastIndex) {
-                                                                val nextId = localCategories[curIdx + 1].id
-                                                                val nextH = (rowHeights[nextId] ?: curH).coerceAtLeast(1)
-                                                                val updated = localCategories.toMutableList()
-                                                                val moved = updated.removeAt(curIdx)
-                                                                updated.add(curIdx + 1, moved)
-                                                                localCategories = updated
-                                                                dragOffsetY -= nextH
-                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            } else if (dragOffsetY < -curH * 0.55f && curIdx > 0) {
-                                                                val prevId = localCategories[curIdx - 1].id
-                                                                val prevH = (rowHeights[prevId] ?: curH).coerceAtLeast(1)
-                                                                val updated = localCategories.toMutableList()
-                                                                val moved = updated.removeAt(curIdx)
-                                                                updated.add(curIdx - 1, moved)
-                                                                localCategories = updated
-                                                                dragOffsetY += prevH
-                                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                            } else {
-                                                                if (curIdx == 0 && dragOffsetY < 0f) {
-                                                                    dragOffsetY = dragOffsetY.coerceAtLeast(-24f)
-                                                                } else if (curIdx == localCategories.lastIndex && dragOffsetY > 0f) {
-                                                                    dragOffsetY = dragOffsetY.coerceAtMost(24f)
+                                            .then(
+                                                if (isManaging) {
+                                                    Modifier.pointerInput(cat.id) {
+                                                        detectDragGesturesAfterLongPress(
+                                                            onDragStart = {
+                                                                draggingId = cat.id
+                                                                dragOffsetY = 0f
+                                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            },
+                                                            onDrag = { change, dragAmount ->
+                                                                change.consume()
+                                                                dragOffsetY += dragAmount.y
+                                                                val curIdx = localCategories.indexOfFirst { it.id == cat.id }
+                                                                if (curIdx != -1) {
+                                                                    val curH = (rowHeights[cat.id] ?: 132).coerceAtLeast(1)
+                                                                    if (dragOffsetY > curH * 0.55f && curIdx < localCategories.lastIndex) {
+                                                                        val nextId = localCategories[curIdx + 1].id
+                                                                        val nextH = (rowHeights[nextId] ?: curH).coerceAtLeast(1)
+                                                                        val updated = localCategories.toMutableList()
+                                                                        val moved = updated.removeAt(curIdx)
+                                                                        updated.add(curIdx + 1, moved)
+                                                                        localCategories = updated
+                                                                        dragOffsetY -= nextH
+                                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                    } else if (dragOffsetY < -curH * 0.55f && curIdx > 0) {
+                                                                        val prevId = localCategories[curIdx - 1].id
+                                                                        val prevH = (rowHeights[prevId] ?: curH).coerceAtLeast(1)
+                                                                        val updated = localCategories.toMutableList()
+                                                                        val moved = updated.removeAt(curIdx)
+                                                                        updated.add(curIdx - 1, moved)
+                                                                        localCategories = updated
+                                                                        dragOffsetY += prevH
+                                                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                                    } else {
+                                                                        if (curIdx == 0 && dragOffsetY < 0f) {
+                                                                            dragOffsetY = dragOffsetY.coerceAtLeast(-24f)
+                                                                        } else if (curIdx == localCategories.lastIndex && dragOffsetY > 0f) {
+                                                                            dragOffsetY = dragOffsetY.coerceAtMost(24f)
+                                                                        }
+                                                                    }
                                                                 }
-                                                            }
-                                                        }
-                                                    },
-                                                    onDragEnd = {
-                                                        val orderedIds = localCategories.map { it.id }
-                                                        draggingId = null
-                                                        dragOffsetY = 0f
-                                                        if (orderedIds != latestCategories.map { it.id }) {
-                                                            latestReorder(orderedIds)
-                                                        }
-                                                    },
-                                                    onDragCancel = {
-                                                        draggingId = null
-                                                        dragOffsetY = 0f
-                                                        localCategories = latestCategories
-                                                    },
-                                                )
-                                            },
+                                                            },
+                                                            onDragEnd = {
+                                                                val orderedIds = localCategories.map { it.id }
+                                                                draggingId = null
+                                                                dragOffsetY = 0f
+                                                                if (orderedIds != latestCategories.map { it.id }) {
+                                                                    latestReorder(orderedIds)
+                                                                }
+                                                            },
+                                                            onDragCancel = {
+                                                                draggingId = null
+                                                                dragOffsetY = 0f
+                                                                localCategories = latestCategories
+                                                            },
+                                                        )
+                                                    }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            ),
                                     ) {
                                         if (idx > 0 && !isDragging) {
                                             IosGroupedDivider()
@@ -1561,10 +1629,15 @@ private fun CategoryManageSheet(
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clickable(enabled = draggingId == null) {
+                                                .clickable(enabled = !isManaging && draggingId == null) {
                                                     step = CategoryManageStep.Edit(cat)
                                                 }
-                                                .padding(start = 12.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                                                .padding(
+                                                    start = if (isManaging) 12.dp else 16.dp,
+                                                    end = if (isManaging) 8.dp else 14.dp,
+                                                    top = 12.dp,
+                                                    bottom = 12.dp,
+                                                ),
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.SpaceBetween,
                                         ) {
@@ -1575,14 +1648,16 @@ private fun CategoryManageSheet(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                             ) {
-                                                Icon(
-                                                    imageVector = IosIcons.DragHandle,
-                                                    contentDescription = "长按拖动排序",
-                                                    tint = palette.textTertiary.copy(
-                                                        alpha = if (isDragging) 0.9f else 0.45f,
-                                                    ),
-                                                    modifier = Modifier.size(16.dp),
-                                                )
+                                                if (isManaging) {
+                                                    Icon(
+                                                        imageVector = IosIcons.DragHandle,
+                                                        contentDescription = "长按拖动排序",
+                                                        tint = palette.textTertiary.copy(
+                                                            alpha = if (isDragging) 0.9f else 0.55f,
+                                                        ),
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
                                                 Text(
                                                     text = cat.name,
                                                     fontSize = 15.sp,
@@ -1598,16 +1673,25 @@ private fun CategoryManageSheet(
                                                     color = if (count > 0) palette.textSecondary else palette.textTertiary,
                                                 )
                                             }
-                                            IconButton(
-                                                onClick = { onRequestDelete(cat) },
-                                                enabled = draggingId == null,
-                                                modifier = Modifier.size(34.dp),
-                                            ) {
+                                            if (isManaging) {
+                                                IconButton(
+                                                    onClick = { onRequestDelete(cat) },
+                                                    enabled = draggingId == null,
+                                                    modifier = Modifier.size(34.dp),
+                                                ) {
+                                                    Icon(
+                                                        imageVector = IosIcons.Trash,
+                                                        contentDescription = "删除",
+                                                        tint = palette.red.copy(alpha = 0.82f),
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            } else {
                                                 Icon(
-                                                    imageVector = IosIcons.Trash,
-                                                    contentDescription = "删除",
-                                                    tint = palette.textTertiary.copy(alpha = 0.78f),
-                                                    modifier = Modifier.size(16.dp),
+                                                    imageVector = IosIcons.ChevronRight,
+                                                    contentDescription = null,
+                                                    tint = palette.textTertiary.copy(alpha = 0.65f),
+                                                    modifier = Modifier.size(14.dp),
                                                 )
                                             }
                                         }
@@ -2518,13 +2602,13 @@ internal fun DailyCostTierRuleSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = "新购阶梯过滤规则",
+                text = "日成本统计口径",
                 fontSize = 18.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = palette.textPrimary,
             )
             Text(
-                text = "新购物品未满对应天数前，暂不计入顶部总日均（单件日均照常计算）。关闭后立即全部计入。",
+                text = "汇总所有在役物品的日均成本（含购入与后续支出）；已售、退役物品不计入。开启新购延后计入后，未满对应天数的新购物品暂不计入顶部汇总（单件仍正常显示）。",
                 fontSize = 13.sp,
                 lineHeight = 19.sp,
                 color = palette.textSecondary,

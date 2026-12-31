@@ -980,13 +980,13 @@ fun Modifier.vintageStampPaperSurface(
             )
             val shadowColor = if (isDark) Color.Black.copy(alpha = 0.36f) else Color(0x223D2E1E)
             val edgeStroke = Stroke(width = 0.65.dp.toPx())
-            val grainAlpha = if (isDark) 0.14f else 0.42f
+            val grainAlpha = if (isDark) 0.08f else 0.24f
             val cardSize = Size(cardW, cardH)
             val vignetteBrush = Brush.radialGradient(
                 colors = if (isDark) {
-                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f))
+                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.10f))
                 } else {
-                    listOf(Color.Transparent, Color(0x145E4831))
+                    listOf(Color.Transparent, Color(0x0A5E4831))
                 },
                 center = Offset(cardW * 0.5f, cardH * 0.46f),
                 radius = (maxOf(cardW, cardH) * 0.72f).coerceAtLeast(1f),
@@ -1343,14 +1343,14 @@ fun Modifier.vintageStampInnerFrame(
         )
     )
 
-    val outerColor = inkColor.copy(alpha = inkColor.alpha * 0.44f)
-    val outerRoughColor = inkColor.copy(alpha = inkColor.alpha * 0.16f)
-    val innerColor = inkColor.copy(alpha = inkColor.alpha * 0.16f)
+    val outerColor = inkColor.copy(alpha = inkColor.alpha * 0.28f)
+    val outerRoughColor = inkColor.copy(alpha = inkColor.alpha * 0.09f)
+    val innerColor = inkColor.copy(alpha = inkColor.alpha * 0.10f)
 
     onDrawBehind {
         drawPath(path = outerMainPath, color = outerColor, style = outerStroke)
         drawPath(path = outerRoughPath, color = outerRoughColor, style = outerRoughStroke)
-        drawBatchedGrains(batchedOuterGrains, outerColor)
+        drawBatchedGrains(batchedOuterGrains, outerColor, alphaMultiplier = 0.65f)
         drawPath(path = innerMainPath, color = innerColor, style = innerStroke)
     }
 }
@@ -1459,11 +1459,11 @@ fun VintageDaysPostmarkBadge(
                                 seed = stampSeed + 41 + idx * 13,
                             )
                         }
-                        val waveStroke = Stroke(width = 0.60.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        val lineInk = inkColor.copy(alpha = inkColor.alpha * 0.52f)
-                        val roughLineInk = inkColor.copy(alpha = inkColor.alpha * 0.22f)
-                        val softInk = inkColor.copy(alpha = inkColor.alpha * 0.32f)
-                        val waveInk = inkColor.copy(alpha = inkColor.alpha * 0.21f)
+                        val waveStroke = Stroke(width = 0.55.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        val lineInk = inkColor.copy(alpha = inkColor.alpha * 0.48f)
+                        val roughLineInk = inkColor.copy(alpha = inkColor.alpha * 0.18f)
+                        val softInk = inkColor.copy(alpha = inkColor.alpha * 0.26f)
+                        val waveInk = inkColor.copy(alpha = inkColor.alpha * 0.12f)
                         val dotYOffset = bandHalfH + (innerR - bandHalfH) * 0.50f
                         val dotSideDx = 3.1.dp.toPx()
                         val centerDotR = 0.80.dp.toPx()
@@ -1509,13 +1509,18 @@ fun VintageDaysPostmarkBadge(
                 },
         )
 
-        // Centered days/count text inside the circular postmark
-        val textInkColor = inkColor.copy(alpha = (inkColor.alpha * 0.96f).coerceAtMost(1f))
-        val baseTextSize = if (text.length >= 5) 8.8.sp else 9.8.sp
+        // Centered days/count text inside the circular postmark (deepened for quick readability)
+        val palette = LocalEverthingPalette.current
+        val textInkColor = if (palette.isDark) {
+            palette.textPrimary.copy(alpha = (inkColor.alpha * 1.05f).coerceAtMost(0.95f))
+        } else {
+            Color(0xFF473728).copy(alpha = (inkColor.alpha * 1.12f).coerceAtMost(0.96f))
+        }
+        val baseTextSize = if (text.length >= 5) 9.4.sp else 10.4.sp
         Box(
             modifier = Modifier
                 .size(diameter)
-                .padding(horizontal = 5.dp),
+                .padding(horizontal = 4.dp),
             contentAlignment = Alignment.Center,
         ) {
             if (animateCount != null) {
@@ -1530,7 +1535,7 @@ fun VintageDaysPostmarkBadge(
                     val countLabel = "${c}次"
                     AutoFitText(
                         text = countLabel,
-                        fontSize = if (countLabel.length >= 5) 8.8.sp else 9.8.sp,
+                        fontSize = if (countLabel.length >= 5) 9.4.sp else 10.4.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = textInkColor,
                         minScale = 0.65f,

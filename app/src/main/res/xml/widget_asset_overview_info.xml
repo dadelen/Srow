@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     android:description="@string/widget_asset_overview_desc"
     android:minWidth="250dp"
     android:minHeight="110dp"
@@ -7,6 +8,9 @@
     android:targetCellHeight="2"
     android:minResizeWidth="220dp"
     android:minResizeHeight="96dp"
+    android:previewImage="@drawable/widget_asset_overview_preview_img"
+    android:previewLayout="@layout/widget_asset_overview_preview"
     android:resizeMode="horizontal|vertical"
     android:updatePeriodMillis="7200000"
-    android:widgetCategory="home_screen" />
+    android:widgetCategory="home_screen"
+    tools:targetApi="s" />

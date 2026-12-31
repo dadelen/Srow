@@ -127,6 +127,7 @@ fun TrendsScreen(
     val palette = LocalEverthingPalette.current
     var chartTab by remember { mutableIntStateOf(0) } // 0 = 月度, 1 = 分类
     var rankingTab by remember { mutableIntStateOf(0) } // 0 = 最值好物, 1 = 后续支出榜
+    var showBestValueRuleSheet by remember { mutableStateOf(false) }
     var inspectingChain by remember { mutableStateOf<LineageChain?>(null) }
     var confirmingSuggestion by remember { mutableStateOf<LineageSuggestion?>(null) }
 
@@ -191,31 +192,66 @@ fun TrendsScreen(
                     symbolSize = 22.sp,
                     fontWeight = FontWeight.Bold,
                 )
+                Spacer(Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "购入支出",
+                            fontSize = 12.sp,
+                            color = palette.textTertiary,
+                        )
+                        Text(
+                            text = "¥${CostCalculator.formatYuanCompact(state.assetSummary.totalPurchaseCents)}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "后续支出",
+                            fontSize = 12.sp,
+                            color = palette.textTertiary,
+                        )
+                        Text(
+                            text = "¥${CostCalculator.formatYuanCompact(state.assetSummary.totalMaintenanceCents)}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textSecondary,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
+                }
                 Spacer(Modifier.height(14.dp))
                 HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
                 Spacer(Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    HeroMetricCell(
-                        label = "后续支出",
-                        value = "¥${CostCalculator.formatYuanCompact(state.assetSummary.totalMaintenanceCents)}",
-                        numericValue = state.assetSummary.totalMaintenanceCents.toDouble(),
-                        modifier = Modifier.weight(1f),
+                    Text(
+                        text = "二手回血",
+                        fontSize = 13.sp,
+                        color = palette.textSecondary,
                     )
-                    Box(
-                        modifier = Modifier
-                            .width(0.5.dp)
-                            .height(24.dp)
-                            .background(palette.hairline),
-                    )
-                    HeroMetricCell(
-                        label = "二手回血",
-                        value = "¥${CostCalculator.formatYuanCompact(state.assetSummary.totalResaleCents)}",
-                        numericValue = state.assetSummary.totalResaleCents.toDouble(),
-                        valueColor = if (state.assetSummary.totalResaleCents > 0L) palette.green else palette.textPrimary,
-                        modifier = Modifier.weight(1f),
+                    Text(
+                        text = "¥${CostCalculator.formatYuanCompact(state.assetSummary.totalResaleCents)}",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (state.assetSummary.totalResaleCents > 0L) palette.green else palette.textPrimary,
+                        style = TextStyle(fontFeatureSettings = "tnum"),
                     )
                 }
             }
@@ -341,8 +377,14 @@ fun TrendsScreen(
                                         )
                                     }
                                     state.categorySpends.forEach { cs ->
+                                        val catItems = remember(state.allItems, cs.category.id) {
+                                            state.allItems
+                                                .filter { it.item.categoryId == cs.category.id }
+                                                .sortedByDescending { it.item.purchasePrice + it.breakdown.maintenanceTotalCents }
+                                        }
                                         CategorySpendRow(
                                             spend = cs,
+                                            categoryItems = catItems,
                                             maxTotalCents = maxTotal,
                                             totalAllCents = totalAllCategories,
                                             progressProvider = { categoryProgress.value },
@@ -353,6 +395,7 @@ fun TrendsScreen(
                                             onToggleExpand = {
                                                 expandedCategoryId = if (expandedCategoryId == cs.category.id) null else cs.category.id
                                             },
+                                            onItemClick = onItemClick,
                                         )
                                     }
                                 }
@@ -515,7 +558,33 @@ fun TrendsScreen(
         // Rankings Card: 最值好物 | 后续支出榜
         item(key = "rankings") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                IosSectionHeader(title = "资产榜单")
+                IosSectionHeader(
+                    title = "资产榜单",
+                    trailing = if (rankingTab == 0) {
+                        {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { showBestValueRuleSheet = true }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            ) {
+                                Icon(
+                                    imageVector = IosIcons.Info,
+                                    contentDescription = "评分说明",
+                                    tint = palette.textTertiary,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = "评分说明",
+                                    fontSize = 11.5.sp,
+                                    color = palette.textTertiary,
+                                )
+                            }
+                        }
+                    } else null,
+                )
                 IosCard(
                     modifier = Modifier.fillMaxWidth(),
                     cornerRadius = EverthingDimens.ItemCardRadius,
@@ -666,6 +735,63 @@ fun TrendsScreen(
             onDismiss = { confirmingSuggestion = null },
         )
     }
+
+    if (showBestValueRuleSheet) {
+        IosModalSheet(
+            onDismissRequest = { showBestValueRuleSheet = false },
+            containerColor = palette.background,
+        ) {
+            val dismissAnd = LocalIosSheetDismiss.current ?: { it() }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "最值好物评分说明",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.textPrimary,
+                )
+                Text(
+                    text = "并非单纯按日成本高低排序，而是综合考虑服役时长与实际净投入：服役越久、单日净成本越低、保值率越高的物品排名越靠前。",
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp,
+                    color = palette.textSecondary,
+                )
+                IosCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    cornerRadius = 16.dp,
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("· 服役时间：长期稳定使用的物品权重更高", fontSize = 13.sp, color = palette.textPrimary)
+                        Text("· 购入与维护：总投入越低、摊薄越充分越占优", fontSize = 13.sp, color = palette.textPrimary)
+                        Text("· 二手回收：售出回血会冲抵净成本，提升表现", fontSize = 13.sp, color = palette.textPrimary)
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(46.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(palette.accent)
+                        .clickable { dismissAnd { showBestValueRuleSheet = false } },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "知道了",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.onAccent,
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -708,16 +834,21 @@ private fun InteractiveMonthlyChart(
 ) {
     val palette = LocalEverthingPalette.current
     val haptic = LocalHapticFeedback.current
-
-    val defaultIdx = remember(data) {
-        data.indexOfLast { it.totalCents > 0L }.takeIf { it >= 0 } ?: (data.lastIndex.coerceAtLeast(0))
+    var rangeMonths by remember { mutableIntStateOf(12) }
+    var showMonthList by remember { mutableStateOf(false) }
+    val visibleData = remember(data, rangeMonths) {
+        if (data.size <= rangeMonths) data else data.takeLast(rangeMonths)
     }
-    var selectedIdx by remember(data) { mutableIntStateOf(defaultIdx) }
-    var prevSelectedIdx by remember(data) { mutableIntStateOf(defaultIdx) }
+
+    val defaultIdx = remember(visibleData) {
+        visibleData.indexOfLast { it.totalCents > 0L }.takeIf { it >= 0 } ?: (visibleData.lastIndex.coerceAtLeast(0))
+    }
+    var selectedIdx by remember(visibleData) { mutableIntStateOf(defaultIdx) }
+    var prevSelectedIdx by remember(visibleData) { mutableIntStateOf(defaultIdx) }
 
     // Smooth entry growth animation (only on first load or when data changes)
-    val growth = remember(data) { Animatable(if (hasPlayedEntry) 1f else 0f) }
-    LaunchedEffect(data) {
+    val growth = remember(visibleData) { Animatable(if (hasPlayedEntry) 1f else 0f) }
+    LaunchedEffect(visibleData) {
         if (!hasPlayedEntry) {
             growth.snapTo(0f)
             growth.animateTo(1f, animationSpec = EverthingMotion.chartGrowthTween(isVintage = palette.isVintage))
@@ -737,9 +868,9 @@ private fun InteractiveMonthlyChart(
         }
     }
 
-    val maxVal = (data.maxOfOrNull { it.totalCents } ?: 0L).coerceAtLeast(1L)
-    val selectedMonth = data.getOrNull(selectedIdx)
-    val hasPositiveData = remember(data) { data.any { it.totalCents > 0L } }
+    val maxVal = (visibleData.maxOfOrNull { it.totalCents } ?: 0L).coerceAtLeast(1L)
+    val selectedMonth = visibleData.getOrNull(selectedIdx)
+    val hasPositiveData = remember(visibleData) { visibleData.any { it.totalCents > 0L } }
     fun formatAxisAmount(cents: Long): String {
         val yuan = cents / 100.0
         return when {
@@ -752,9 +883,47 @@ private fun InteractiveMonthlyChart(
     val midLabel = if (hasPositiveData && maxVal >= 200L) formatAxisAmount(maxVal / 2L) else ""
     val barClipPath = remember { Path() }
 
-    val hasAnyMaintenance = remember(data) { data.any { it.maintenanceCents > 0L } }
+    val hasAnyMaintenance = remember(visibleData) { visibleData.any { it.maintenanceCents > 0L } }
 
     Column {
+        // Range selector: 3 / 6 / 12 个月
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf(3, 6, 12).forEach { m ->
+                    val active = rangeMonths == m
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(if (active) palette.accent else palette.secondaryContainer.copy(alpha = 0.72f))
+                            .clickable { rangeMonths = m }
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = "近${m}月",
+                            fontSize = 11.5.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (active) palette.onAccent else palette.textSecondary,
+                        )
+                    }
+                }
+            }
+            Text(
+                text = if (showMonthList) "收起明细" else "月度明细",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.signal,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable { showMonthList = !showMonthList }
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+
         // Selected month detail readout (Apple Health style)
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -793,11 +962,11 @@ private fun InteractiveMonthlyChart(
             }
         }
 
-        val hasAnySpend = remember(data) { data.any { it.totalCents > 0L } }
+        val hasAnySpend = remember(visibleData) { visibleData.any { it.totalCents > 0L } }
         val purchaseBarColor = if (palette.isVintage) palette.stampBandColors.first() else palette.accent
         if (!hasAnySpend) {
             Text(
-                text = "暂无月度支出记录，录入物品后将在此展示趋势",
+                text = "当前范围暂无月度支出记录",
                 fontSize = 13.sp,
                 color = palette.textSecondary,
                 modifier = Modifier.padding(vertical = 20.dp),
@@ -829,11 +998,11 @@ private fun InteractiveMonthlyChart(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(156.dp)
-                    .pointerInput(data) {
+                    .pointerInput(visibleData) {
                         detectTapGestures { offset ->
-                            if (data.isEmpty()) return@detectTapGestures
-                            val slotW = size.width.toFloat() / data.size
-                            val idx = (offset.x / slotW).toInt().coerceIn(0, data.lastIndex)
+                            if (visibleData.isEmpty()) return@detectTapGestures
+                            val slotW = size.width.toFloat() / visibleData.size
+                            val idx = (offset.x / slotW).toInt().coerceIn(0, visibleData.lastIndex)
                             if (idx != selectedIdx) {
                                 prevSelectedIdx = selectedIdx
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -841,11 +1010,11 @@ private fun InteractiveMonthlyChart(
                             }
                         }
                     }
-                    .pointerInput(data) {
+                    .pointerInput(visibleData) {
                         detectHorizontalDragGestures { change, _ ->
-                            if (data.isEmpty()) return@detectHorizontalDragGestures
-                            val slotW = size.width.toFloat() / data.size
-                            val idx = (change.position.x / slotW).toInt().coerceIn(0, data.lastIndex)
+                            if (visibleData.isEmpty()) return@detectHorizontalDragGestures
+                            val slotW = size.width.toFloat() / visibleData.size
+                            val idx = (change.position.x / slotW).toInt().coerceIn(0, visibleData.lastIndex)
                             if (idx != selectedIdx) {
                                 prevSelectedIdx = selectedIdx
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -868,15 +1037,15 @@ private fun InteractiveMonthlyChart(
                         strokeWidth = 1f,
                     )
                 }
-                if (data.isEmpty()) return@Canvas
+                if (visibleData.isEmpty()) return@Canvas
 
-                val slotW = w / data.size
-                val barW = (slotW * 0.52f).coerceAtMost(18.dp.toPx())
+                val slotW = w / visibleData.size
+                val barW = (slotW * 0.52f).coerceAtMost(22.dp.toPx())
                 val cornerR = CornerRadius(4.dp.toPx(), 4.dp.toPx())
 
-                data.forEachIndexed { idx, item ->
+                visibleData.forEachIndexed { idx, item ->
                     val cx = slotW * idx + (slotW - barW) / 2f
-                    val unselectedAlpha = 0.56f
+                    val unselectedAlpha = 0.42f
                     val barAlpha = when {
                         idx == selectedIdx -> unselectedAlpha + (1f - unselectedAlpha) * selT
                         idx == prevSelectedIdx -> 1f - (1f - unselectedAlpha) * selT
@@ -898,7 +1067,6 @@ private fun InteractiveMonthlyChart(
                         }
                         val maintH = if (item.maintenanceCents <= 0L) 0f else (totalH - purchaseH)
 
-                        // Unified outer rounded path: skip stencil clipPath when bar is single-color
                         barClipPath.reset()
                         barClipPath.addRoundRect(
                             RoundRect(
@@ -941,6 +1109,13 @@ private fun InteractiveMonthlyChart(
                                 }
                             }
                         }
+                        if (idx == selectedIdx) {
+                            drawCircle(
+                                color = palette.signal,
+                                radius = 2.6.dp.toPx(),
+                                center = Offset(cx + barW / 2f, (topY - 6.dp.toPx()).coerceAtLeast(3.dp.toPx())),
+                            )
+                        }
                     } else {
                         drawRoundRect(
                             color = palette.hairline,
@@ -978,13 +1153,14 @@ private fun InteractiveMonthlyChart(
 
         Spacer(Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth()) {
-            data.forEachIndexed { idx, item ->
+            visibleData.forEachIndexed { idx, item ->
                 val isSelected = idx == selectedIdx
                 val displayAxis = if (item.axisLabel == "1" && idx > 0) "1月" else item.axisLabel
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(6.dp))
+                        .background(if (isSelected) palette.secondaryContainer.copy(alpha = 0.85f) else Color.Transparent)
                         .semantics(mergeDescendants = true) {
                             selected = isSelected
                             contentDescription = "${item.yearMonthLabel}，支出 ¥${CostCalculator.formatYuanCompact(item.totalCents)}"
@@ -995,7 +1171,7 @@ private fun InteractiveMonthlyChart(
                                 selectedIdx = idx
                             }
                         }
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 5.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -1007,6 +1183,58 @@ private fun InteractiveMonthlyChart(
                         color = if (isSelected) palette.textPrimary else palette.textSecondary,
                         style = TextStyle(fontFeatureSettings = "tnum"),
                     )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = showMonthList,
+            enter = EverthingMotion.expandVertical(),
+            exit = EverthingMotion.shrinkVertical(),
+        ) {
+            val nonZeroMonths = remember(visibleData) {
+                visibleData.filter { it.totalCents > 0L }.reversed()
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+            ) {
+                HorizontalDivider(thickness = 0.5.dp, color = palette.hairline)
+                nonZeroMonths.forEachIndexed { i, m ->
+                    if (i > 0) HorizontalDivider(thickness = 0.5.dp, color = palette.hairline.copy(alpha = 0.6f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = m.yearMonthLabel,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.textPrimary,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                            )
+                            if (m.maintenanceCents > 0L) {
+                                Text(
+                                    text = "购入 ¥${CostCalculator.formatYuanCompact(m.purchaseCents)} · 后续 ¥${CostCalculator.formatYuanCompact(m.maintenanceCents)}",
+                                    fontSize = 11.sp,
+                                    color = palette.textTertiary,
+                                    style = TextStyle(fontFeatureSettings = "tnum"),
+                                )
+                            }
+                        }
+                        Text(
+                            text = "¥${CostCalculator.formatYuanCompact(m.totalCents)}",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.textPrimary,
+                            style = TextStyle(fontFeatureSettings = "tnum"),
+                        )
+                    }
                 }
             }
         }
@@ -1061,6 +1289,7 @@ private fun ChartLegendRow(
 @Composable
 private fun CategorySpendRow(
     spend: CategorySpend,
+    categoryItems: List<ItemWithDetails> = emptyList(),
     maxTotalCents: Long,
     totalAllCents: Long,
     progressProvider: () -> Float,
@@ -1069,6 +1298,7 @@ private fun CategorySpendRow(
     trackColor: Color,
     expanded: Boolean = false,
     onToggleExpand: () -> Unit = {},
+    onItemClick: (ItemWithDetails) -> Unit = {},
 ) {
     val palette = LocalEverthingPalette.current
     val totalFraction = (spend.totalCents.toFloat() / maxTotalCents.toFloat()).coerceIn(0f, 1f)
@@ -1171,16 +1401,59 @@ private fun CategorySpendRow(
             } else {
                 ""
             }
-            Text(
-                text = "共 ${spend.itemCount} 件 · 占 $sharePctLabel · 购入 ¥${CostCalculator.formatYuanCompact(spend.purchaseCents)}$maintPart",
-                fontSize = 11.sp,
-                color = palette.textSecondary,
-                style = TextStyle(fontFeatureSettings = "tnum"),
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp, bottom = 2.dp),
-                textAlign = TextAlign.End,
-            )
+                    .padding(top = 8.dp, bottom = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "共 ${spend.itemCount} 件 · 占 $sharePctLabel · 购入 ¥${CostCalculator.formatYuanCompact(spend.purchaseCents)}$maintPart",
+                    fontSize = 11.5.sp,
+                    color = palette.textSecondary,
+                    style = TextStyle(fontFeatureSettings = "tnum"),
+                )
+                categoryItems.take(5).forEach { item ->
+                    val itemSpend = item.item.purchasePrice + item.breakdown.maintenanceTotalCents
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(palette.secondaryContainer.copy(alpha = 0.45f))
+                            .clickable { onItemClick(item) }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = item.item.name,
+                            fontSize = 12.5.sp,
+                            color = palette.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "¥${CostCalculator.formatYuanCompact(itemSpend)}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.textSecondary,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
+                            )
+                            Icon(
+                                imageVector = IosIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = palette.textTertiary,
+                                modifier = Modifier.size(11.dp),
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
